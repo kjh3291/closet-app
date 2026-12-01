@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">캠퍼스 옷장</string>
+    <string name="profile_summary">현재 체형 구간 %1$s · 피드백 보정 %2$.1f℃</string>
+    <string name="location_services_disabled">이 Android 버전에서는 위치 서비스도 켜야 센서를 찾을 수 있어요.</string>
+    <string name="scan_countdown">주변 센서를 찾는 중 · %1$d초 남음</string>
+</resources>
