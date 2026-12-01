@@ -1,7 +1,7 @@
 # closet-app
 
 캠퍼스 옷장 Android 앱 (Java, Android 8.0 / API 26 이상, BLE 지원 기기)
-API 명세 기준: [`closet-project/api/openapi.yaml`](https://github.com/kjh3291/closet-project/blob/main/api/openapi.yaml)
+API 명세 기준 (0.3.0): [`closet-project/api/openapi.yaml`](https://github.com/kjh3291/closet-project/blob/78ef0d96ef39cd9af2ad072ffa852b7501098dce/api/openapi.yaml)
 
 ## 구조와 담당
 패키지: `kr.ac.chungbuk.closet`
@@ -31,15 +31,18 @@ Android Studio에서 이 레포를 열거나 JDK 17 이상과 Android SDK 36으�
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-서버가 준비되기 전에는 `closet-project`에서 Prism 가짜 서버를 실행한다.
+서버가 준비되기 전에는 `closet-project`에서 이 앱과 호환되는 명세 0.3.0으로 Prism을 실행한다. 다음 명령은 현재 작업 브랜치를 바꾸지 않는다.
 
 ```bash
-npx @stoplight/prism-cli mock api/openapi.yaml
+git fetch origin docs/3-openapi-1130
+mock_dir=$(mktemp -d)
+git show 78ef0d96ef39cd9af2ad072ffa852b7501098dce:api/openapi.yaml > "$mock_dir/openapi.yaml"
+npx @stoplight/prism-cli mock "$mock_dir/openapi.yaml"
 ```
 
 1. 에뮬레이터에서 debug 앱을 열어 키·체중과 스타일을 입력하고 저장한다. 기본 debug 주소는 `http://10.0.2.2:4010`이다.
 2. **테스트 센서로 수집**을 누르면 예제 패킷을 파싱해 가짜 서버에 저장을 요청한다. 실제 연구실 전송 상태는 **설정 대기**로 표시된다.
-3. **설정**에서 서버에 저장된 현재 BMI 구간·피드백 보정을 확인하고 프로필을 다시 저장할 수 있다.
+3. **설정**에서 서버에 저장된 현재 BMI 구간과 BMI·피드백·맞춤 요청 보정값을 확인하고 프로필을 다시 저장할 수 있다.
 
 실서버를 연결할 때는 HTTPS 주소를 `-PclosetApiUrl=https://서버호스트`로 넘긴다. 예제 버튼은 기본 debug 서버를 쓸 때만 나타난다.
 
@@ -47,8 +50,9 @@ npx @stoplight/prism-cli mock api/openapi.yaml
 
 - `BleScanner.Decoder`에 시험 센서의 광고 필드·바이트 순서·단위·시간 형식을 연결한다. `FixturePacket`은 에뮬레이터와 테스트용 예제 포맷이다.
 - `LabUpload.Transport`에 연구실의 `mode=mobile` 요청 규격과 네트워크 타임아웃을 연결한다. 최초 전송과 최대 3회 재시도가 하나의 3초 제한 안에서 실행된다.
-- A6 요청의 `lab_sent`를 확정하기 위해 연구실 전송 뒤에 팀 서버로 업로드한다. 네트워크 단절이나 재시도 가능 응답이 오면 같은 `request_id`와 본문을 다시 보낸다.
-- 성공 응답은 센서 정보와 연구실 전송 결과를 담은 `CollectResult`로 U5에 넘길 수 있다. 현재 앱은 수집 화면에 저장 완료 문구를 표시한다.
+- 연구실 전송과 A6 업로드는 병렬로 실행한다. 연구실 전송 결과는 앱에 보관해 U5에 넘긴다. A6 요청에는 `lab_sent`를 보내지 않는다.
+- 네트워크 단절이나 재시도 가능 응답이 오면 같은 `request_id`와 본문으로 A6만 다시 보낸다. 0.2.0에서 남은 보류 본문은 기존 번호를 바꾸거나 자동 재전송하지 않는다. 앱에서 보류 기록 삭제를 확인한 뒤 새로 수집할 수 있다.
+- 성공 응답의 `sensor_name`과 `temperature_c`를 사용한다. 센서 데이터와 연구실 전송 결과를 담은 `CollectResult`로 U5에 넘길 수 있다. 현재 앱은 수집 화면에 저장 완료 문구를 표시한다.
 
 ## 협업 규칙
 [closet-project/CONTRIBUTING.md](https://github.com/kjh3291/closet-project/blob/main/CONTRIBUTING.md)를 따른다.

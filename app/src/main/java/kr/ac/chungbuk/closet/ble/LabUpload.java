@@ -16,7 +16,7 @@ public final class LabUpload {
         boolean send(SensorPacket packet, int timeoutMillis) throws IOException;
     }
 
-    public enum Status { SENT, FAILED, UNCONFIGURED }
+    public enum Status { SENT, FAILED, UNCONFIGURED, UNKNOWN }
 
     public static final class Result {
         public final Status status;

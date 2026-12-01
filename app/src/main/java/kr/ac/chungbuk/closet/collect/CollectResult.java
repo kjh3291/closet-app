@@ -21,8 +21,8 @@ public final class CollectResult {
     CollectResult(JSONObject envelope, JSONObject response) throws JSONException {
         JSONObject request = new JSONObject(envelope.getString("request"));
         sensorId = request.getString("sensor_id");
-        sensorName = envelope.optString("sensor_name", sensorId);
-        temperatureC = request.getDouble("temperature_c");
+        sensorName = response.getString("sensor_name");
+        temperatureC = response.getDouble("temperature_c");
         eco2Ppm = request.getInt("eco2_ppm");
         measuredAt = Instant.parse(request.getString("measured_at"));
         rssi = request.getInt("rssi");

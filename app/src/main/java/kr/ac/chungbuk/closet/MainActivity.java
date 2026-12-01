@@ -2,6 +2,7 @@ package kr.ac.chungbuk.closet;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.location.LocationManager;
@@ -126,7 +127,7 @@ public final class MainActivity extends Activity {
         text("서버에는 체형 구간만 저장돼요.", 16);
         ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
         if (editing) {
-            TextView current = text("현재 체형 구간과 피드백 보정값을 확인하는 중…", 16);
+            TextView current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
             loadProfileSummary(current, savedBand);
             text("스타일만 바꾸려면 키와 체중을 비워 두세요.", 16);
         }
@@ -191,11 +192,13 @@ public final class MainActivity extends Activity {
                 JSONObject profile = api.getProfile(storage.getString("token", ""));
                 ProfileInput.BmiBand band = profile.isNull("bmi_band") ? null
                         : ProfileInput.BmiBand.valueOf(profile.getString("bmi_band"));
+                double bmi = profile.getDouble("bmi_offset_c");
                 double feedback = profile.getDouble("feedback_offset_c");
+                double request = profile.getDouble("request_offset_c");
                 onScreen(() -> {
                     savedBand[0] = band;
                     String bmiLabel = band == null ? "미설정" : band.name();
-                    current.setText(getString(R.string.profile_summary, bmiLabel, feedback));
+                    current.setText(getString(R.string.profile_summary, bmiLabel, bmi, feedback, request));
                 });
             } catch (IOException | JSONException | IllegalArgumentException e) {
                 onScreen(() -> current.setText(messageFor(e)));
@@ -345,6 +348,12 @@ public final class MainActivity extends Activity {
                         showUploadReceipt(result);
                     }
                 });
+            } catch (CollectionUpload.LegacyPendingException e) {
+                onScreen(() -> {
+                    busy = false;
+                    updateCollectButtons();
+                    confirmDiscardLegacyCollection();
+                });
             } catch (IOException | JSONException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -358,13 +367,41 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void confirmDiscardLegacyCollection() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.legacy_collection_title)
+                .setMessage(R.string.legacy_collection_message)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.legacy_collection_discard, (dialog, which) -> {
+                    busy = true;
+                    updateCollectButtons();
+                    NETWORK.execute(() -> {
+                        try {
+                            uploads.discardLegacyPending();
+                            onScreen(() -> {
+                                busy = false;
+                                showCollect(getString(R.string.legacy_collection_discarded));
+                            });
+                        } catch (IOException | JSONException e) {
+                            onScreen(() -> {
+                                busy = false;
+                                status.setText(messageFor(e));
+                                updateCollectButtons();
+                            });
+                        }
+                    });
+                })
+                .show();
+    }
+
     private void showUploadReceipt(CollectResult result) {
         // U5 can take this same result object when its screen is available.
         String labMessage;
         switch (result.labStatus) {
             case SENT: labMessage = "연구실 전송 완료"; break;
             case FAILED: labMessage = "연구실 전송 실패 (재시도 " + result.labRetries + "회)"; break;
-            default: labMessage = "연구실 전송 설정 대기";
+            case UNCONFIGURED: labMessage = "연구실 전송 설정 대기"; break;
+            default: labMessage = getString(R.string.lab_result_unknown);
         }
         showCollect("수집 저장 완료 · " + result.sensorName + "\n" + labMessage);
     }
