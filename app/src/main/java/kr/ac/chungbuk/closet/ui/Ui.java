@@ -89,7 +89,12 @@ public final class Ui {
     }
 
     public static Button button(Context context, CharSequence label, int fill, int textColor, int heightDp) {
-        Button button = new Button(context);
+        Button button = new Button(context) {
+            @Override public void setEnabled(boolean enabled) {
+                super.setEnabled(enabled);
+                setAlpha(enabled ? 1f : 0.45f); // custom backgrounds have no disabled state
+            }
+        };
         button.setAllCaps(false);
         button.setText(label);
         button.setTextSize(15);

@@ -12,11 +12,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
-import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -33,6 +31,9 @@ import kr.ac.chungbuk.closet.collect.CollectionUpload;
 import kr.ac.chungbuk.closet.home.HomeActivity;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput.Style;
+import kr.ac.chungbuk.closet.ui.Palette;
+import kr.ac.chungbuk.closet.ui.ScreenFrame;
+import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -98,44 +99,35 @@ public final class MainActivity extends Activity {
     }
 
     private void startScreen(String title) {
-        ScrollView scroll = new ScrollView(this);
-        screen = new LinearLayout(this);
-        screen.setOrientation(LinearLayout.VERTICAL);
-        int padding = (int) (24 * getResources().getDisplayMetrics().density);
-        screen.setPadding(padding, padding, padding, padding);
-        scroll.addView(screen);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets edges = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
-                                | WindowInsets.Type.ime());
-                view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
-            }
-            return insets;
-        });
-        setContentView(scroll);
-        text(title, 24);
+        ScreenFrame frame = ScreenFrame.install(this, null, 120, false);
+        frame.heroContent.addView(Ui.heroText(this, title, 24, true));
+        screen = frame.card;
     }
 
     private TextView text(String value, int size) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        screen.addView(view);
+        TextView view = Ui.text(this, value, size, Palette.INK, size >= 20);
+        screen.addView(Ui.top(this, view, 12));
         return view;
     }
 
     private Button button(String label, Runnable action) {
-        Button button = new Button(this);
-        button.setAllCaps(false);
-        button.setText(label);
+        return addButton(Ui.primary(this, label), action);
+    }
+
+    private Button secondaryButton(String label, Runnable action) {
+        return addButton(Ui.secondary(this, label), action);
+    }
+
+    private Button addButton(Button button, Runnable action) {
         button.setOnClickListener(view -> action.run());
-        screen.addView(button);
+        screen.addView(Ui.top(this, button, 8));
         return button;
     }
 
     private EditText decimalInput(String label) {
         EditText input = new EditText(this);
+        input.setBackground(Ui.outlined(Palette.WHITE, Palette.LINE, Ui.dp(this, 1), Ui.dp(this, 12)));
+        input.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
         input.setContentDescription(label);
         input.setHint(label);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -148,7 +140,7 @@ public final class MainActivity extends Activity {
     private void showProfile(boolean editing) {
         startScreen(editing ? "설정" : "시작 설정");
         text("주변 센서를 찾으려면 블루투스와 정확한 위치 권한이 필요해요.", 16);
-        button("수집 권한 확인", this::requestBlePermissions);
+        secondaryButton("수집 권한 확인", this::requestBlePermissions);
         text("서버에는 체형 구간만 저장돼요.", 16);
         ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
         if (editing) {
@@ -174,7 +166,7 @@ public final class MainActivity extends Activity {
         updateStyleLabels(selected, styleButtons);
         status = text("", 16);
         Button save = button("저장", () -> {});
-        Button back = editing ? button("돌아가기", () -> {
+        Button back = editing ? secondaryButton("돌아가기", () -> {
             if (SCREEN_SETTINGS.equals(getIntent().getStringExtra(EXTRA_SCREEN))) {
                 finish();
             } else {
@@ -257,6 +249,9 @@ public final class MainActivity extends Activity {
             String name = names[style.ordinal()];
             Button button = styleButtons[style.ordinal()];
             button.setText(rank > 0 ? rank + "순위 · " + name : name);
+            button.setBackground(Ui.pressable(rank > 0 ? Ui.round(Palette.RED, Ui.dp(this, 12))
+                    : Ui.outlined(Palette.WHITE, Palette.LINE, Ui.dp(this, 1), Ui.dp(this, 12))));
+            button.setTextColor(rank > 0 ? Palette.WHITE : Palette.INK);
             button.setEnabled(rank > 0 || selected.size() < 3);
         }
     }
@@ -298,9 +293,9 @@ public final class MainActivity extends Activity {
         scanButton = button("수집하기", this::collectOrRetry);
         demoButton = null;
         if (BuildConfig.DEBUG && BuildConfig.API_URL.equals("http://10.0.2.2:4010")) {
-            demoButton = button("테스트 센서로 수집", this::collectFixture);
+            demoButton = secondaryButton("테스트 센서로 수집", this::collectFixture);
         }
-        settingsButton = button("설정", () -> showProfile(true));
+        settingsButton = secondaryButton("설정", () -> showProfile(true));
         updateCollectButtons();
     }
 
