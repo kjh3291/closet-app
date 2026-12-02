@@ -1,0 +1,412 @@
+package kr.ac.chungbuk.closet.closet;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import kr.ac.chungbuk.closet.api.ClosetApi;
+import kr.ac.chungbuk.closet.ui.AssetImages;
+import kr.ac.chungbuk.closet.ui.Async;
+import kr.ac.chungbuk.closet.ui.AvatarView;
+import kr.ac.chungbuk.closet.ui.BottomTabs;
+import kr.ac.chungbuk.closet.ui.ErrorText;
+import kr.ac.chungbuk.closet.ui.HeroBackground;
+import kr.ac.chungbuk.closet.ui.Icons;
+import kr.ac.chungbuk.closet.ui.Json;
+import kr.ac.chungbuk.closet.ui.Palette;
+import kr.ac.chungbuk.closet.ui.ProgressLine;
+import kr.ac.chungbuk.closet.ui.ScreenFrame;
+import kr.ac.chungbuk.closet.ui.Session;
+import kr.ac.chungbuk.closet.ui.Ui;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/** U6 옷장: 아바타 착용 미리보기, 다음 보상 진행, 부위별 의복, 착용 저장 (A8, A9). */
+public final class ClosetActivity extends Activity {
+    private static final int COLUMNS = 3;
+
+    private ClosetApi api;
+    private ScreenFrame frame;
+    private AvatarView avatar;
+    private LinearLayout chips;
+    private TextView milestoneTitle;
+    private TextView milestoneCount;
+    private ProgressLine milestoneBar;
+    private final Button[] slotTabs = new Button[Clothes.SLOTS.length];
+    private LinearLayout grid;
+    private TextView status;
+    private Button save;
+
+    /** item_id → name for owned items (server names win over the catalog). */
+    private final Map<String, String> owned = new LinkedHashMap<>();
+    private final Map<String, String> ownedSlot = new HashMap<>();
+    private final Map<String, String> saved = new HashMap<>();
+    private final Map<String, String> draft = new HashMap<>();
+    private String slot = Clothes.OUTER;
+    private boolean loaded;
+    private boolean saving;
+
+    @Override protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        api = Session.api();
+        frame = ScreenFrame.install(this, BottomTabs.Tab.CLOSET, 330, true);
+        buildHero(frame.heroContent);
+        buildCard(frame.card);
+        renderAll();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        frame.refreshBackground();
+        if (!saving) {
+            load();
+        }
+    }
+
+    private void buildHero(FrameLayout hero) {
+        LinearLayout column = Ui.column(this);
+        column.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.addView(column, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        LinearLayout top = Ui.row(this);
+        top.addView(Ui.heroText(this, "옷장", 22, true), Ui.weighted(1));
+        TextView background = Ui.heroText(this, "배경 바꾸기", 13, true);
+        background.setShadowLayer(0, 0, 0, 0);
+        background.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.IMAGE, Palette.WHITE, 16), null, null, null);
+        background.setCompoundDrawablePadding(Ui.dp(this, 6));
+        background.setGravity(Gravity.CENTER_VERTICAL);
+        background.setBackground(Ui.pressable(Ui.round(0x33FFFFFF, Ui.dp(this, 999))));
+        background.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        background.setOnClickListener(view -> HeroBackground.choose(this, frame::refreshBackground));
+        top.addView(background);
+        column.addView(top, Ui.lp(Ui.MATCH, Ui.WRAP));
+
+        avatar = new AvatarView(this);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(Ui.dp(this, 150), 0, 1f);
+        avatarParams.topMargin = Ui.dp(this, 4);
+        column.addView(avatar, avatarParams);
+        chips = Ui.row(this);
+        chips.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams chipParams = Ui.lp(Ui.MATCH, Ui.WRAP);
+        chipParams.topMargin = Ui.dp(this, 6);
+        column.addView(chips, chipParams);
+    }
+
+    private void buildCard(LinearLayout card) {
+        LinearLayout milestone = Ui.row(this);
+        ImageView gift = new ImageView(this);
+        gift.setImageDrawable(Icons.of(this, Icons.Type.GIFT, Palette.RED, 22));
+        milestone.addView(gift, Ui.lp(Ui.dp(this, 22), Ui.dp(this, 22)));
+        LinearLayout texts = Ui.column(this);
+        texts.setPadding(Ui.dp(this, 10), 0, 0, 0);
+        LinearLayout line = Ui.row(this);
+        milestoneTitle = Ui.text(this, "다음 보상을 불러오는 중…", 13, Palette.INK, true);
+        line.addView(milestoneTitle, Ui.weighted(1));
+        milestoneCount = Ui.text(this, "", 13, Palette.MUTED, false);
+        line.addView(milestoneCount);
+        texts.addView(line);
+        milestoneBar = new ProgressLine(this);
+        LinearLayout.LayoutParams barParams = Ui.lp(Ui.MATCH, Ui.dp(this, 6));
+        barParams.topMargin = Ui.dp(this, 6);
+        texts.addView(milestoneBar, barParams);
+        milestone.addView(texts, Ui.weighted(1));
+        card.addView(milestone);
+
+        LinearLayout tabs = Ui.row(this);
+        for (int i = 0; i < Clothes.SLOTS.length; i++) {
+            String value = Clothes.SLOTS[i];
+            Button tab = Ui.button(this, Clothes.slotLabel(value), Palette.SURFACE, Palette.MUTED, 36);
+            tab.setTextSize(13);
+            tab.setOnClickListener(view -> {
+                slot = value;
+                renderAll();
+            });
+            slotTabs[i] = tab;
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(this, 36), 1f);
+            if (i > 0) {
+                params.setMarginStart(Ui.dp(this, 6));
+            }
+            tabs.addView(tab, params);
+        }
+        card.addView(Ui.top(this, tabs, 16));
+        grid = Ui.column(this);
+        card.addView(Ui.top(this, grid, 12));
+        status = Ui.text(this, "", 13, Palette.DARK_RED, false);
+        Ui.status(status, null);
+        card.addView(Ui.top(this, status, 10));
+        card.addView(Ui.filler(this));
+        save = Ui.primary(this, "착용 저장");
+        save.setOnClickListener(view -> saveWearing());
+        card.addView(Ui.top(this, save, 14));
+    }
+
+    private void load() {
+        String token = Session.token(this);
+        Async.run(this, () -> api.getCloset(token), this::apply,
+                error -> Ui.status(status, ErrorText.forError(error)));
+    }
+
+    private void apply(JSONObject closet) {
+        owned.clear();
+        ownedSlot.clear();
+        JSONArray items = Json.array(closet, "items");
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            String id = Json.str(item, "item_id");
+            if (id == null) {
+                continue;
+            }
+            String name = Json.str(item, "name");
+            Clothes.Item known = Clothes.find(id);
+            owned.put(id, name != null ? name : known != null ? known.name : id);
+            ownedSlot.put(id, item.optString("slot"));
+        }
+        JSONObject wearing = closet.optJSONObject("wearing");
+        saved.clear();
+        for (String value : Clothes.SLOTS) {
+            saved.put(value, Json.str(wearing, value));
+        }
+        draft.clear();
+        draft.putAll(saved);
+        renderMilestone(closet.optJSONObject("next_milestone"));
+        loaded = true;
+        Ui.status(status, null);
+        renderAll();
+    }
+
+    private void renderMilestone(JSONObject next) {
+        if (next == null) {
+            milestoneTitle.setText("수집 보상 의복을 모두 받았어요");
+            milestoneCount.setText("");
+            milestoneBar.setFraction(1);
+            return;
+        }
+        int target = next.optInt("collections");
+        int remaining = next.optInt("remaining");
+        int done = Math.max(0, target - remaining);
+        Clothes.Item reward = Clothes.milestoneReward(target);
+        milestoneTitle.setText((reward == null ? "다음 보상" : reward.name) + "까지 " + remaining + "회");
+        milestoneCount.setText(done + " / " + target + "회");
+        milestoneBar.setFraction(target <= 0 ? 0 : done / (float) target);
+    }
+
+    private void renderAll() {
+        Map<String, String> outfit = new LinkedHashMap<>();
+        chips.removeAllViews();
+        for (String value : Clothes.SLOTS) {
+            String id = draft.get(value);
+            if (id != null) {
+                outfit.put(value, id);
+                TextView chip = Ui.chip(this, nameOf(id), Palette.WHITE, 0x33FFFFFF);
+                chip.setTypeface(android.graphics.Typeface.DEFAULT);
+                LinearLayout.LayoutParams params = Ui.lp(Ui.WRAP, Ui.WRAP);
+                params.setMarginStart(Ui.dp(this, 3));
+                params.setMarginEnd(Ui.dp(this, 3));
+                chips.addView(chip, params);
+            }
+        }
+        avatar.setOutfit(outfit);
+
+        for (int i = 0; i < Clothes.SLOTS.length; i++) {
+            boolean active = Clothes.SLOTS[i].equals(slot);
+            slotTabs[i].setBackground(Ui.pressable(Ui.round(active ? Palette.RED : Palette.SURFACE,
+                    Ui.dp(this, 999))));
+            slotTabs[i].setTextColor(active ? Palette.WHITE : Palette.MUTED);
+            slotTabs[i].setSelected(active);
+            slotTabs[i].setContentDescription(Clothes.slotLabel(Clothes.SLOTS[i]) + (active ? ", 선택됨" : ""));
+        }
+        renderGrid();
+        boolean changed = !changedSlots().isEmpty();
+        save.setText(saving ? "저장하는 중…" : changed ? "착용 저장" : "저장할 변경이 없어요");
+        Ui.enable(save, loaded && changed && !saving);
+    }
+
+    private String nameOf(String id) {
+        String name = owned.get(id);
+        if (name != null) {
+            return name;
+        }
+        Clothes.Item item = Clothes.find(id);
+        return item == null ? id : item.name;
+    }
+
+    private List<String> slotItems() {
+        List<String> ids = new ArrayList<>();
+        for (Clothes.Item item : Clothes.forSlot(slot)) {
+            ids.add(item.id);
+        }
+        for (Map.Entry<String, String> entry : ownedSlot.entrySet()) {
+            if (slot.equals(entry.getValue()) && !ids.contains(entry.getKey())) {
+                ids.add(entry.getKey());
+            }
+        }
+        return ids;
+    }
+
+    private void renderGrid() {
+        grid.removeAllViews();
+        List<String> ids = slotItems();
+        LinearLayout row = null;
+        for (int i = 0; i < ids.size(); i++) {
+            if (i % COLUMNS == 0) {
+                row = Ui.row(this);
+                row.setGravity(Gravity.TOP);
+                grid.addView(Ui.top(this, row, i == 0 ? 0 : 8));
+            }
+            LinearLayout.LayoutParams params = Ui.weighted(1);
+            if (i % COLUMNS > 0) {
+                params.setMarginStart(Ui.dp(this, 8));
+            }
+            row.addView(cell(ids.get(i)), params);
+        }
+        if (row != null) {
+            for (int rest = ids.size() % COLUMNS; rest > 0 && rest < COLUMNS; rest++) {
+                LinearLayout.LayoutParams params = Ui.weighted(1);
+                params.setMarginStart(Ui.dp(this, 8));
+                row.addView(new View(this), params);
+            }
+        }
+    }
+
+    private View cell(String id) {
+        boolean has = owned.containsKey(id);
+        boolean wearing = id.equals(draft.get(slot));
+        Clothes.Item item = Clothes.find(id);
+        LinearLayout cell = Ui.column(this);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10));
+        int fill = wearing ? Palette.RED_TINT : has ? Palette.WHITE : Palette.SURFACE;
+        cell.setBackground(Ui.pressable(wearing
+                ? Ui.outlined(fill, Palette.RED, Ui.dp(this, 2), Ui.dp(this, 14))
+                : Ui.outlined(fill, Palette.LINE, Ui.dp(this, 1), Ui.dp(this, 14))));
+
+        FrameLayout picture = new FrameLayout(this);
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        Bitmap thumbnail = AssetImages.thumbnail(this, id);
+        if (thumbnail != null) {
+            image.setImageBitmap(thumbnail);
+        } else {
+            image.setImageDrawable(Icons.of(this, Icons.Type.SHIRT, Palette.MUTED, 28));
+        }
+        if (!has) {
+            ColorMatrix gray = new ColorMatrix();
+            gray.setSaturation(0);
+            image.setColorFilter(new ColorMatrixColorFilter(gray));
+            image.setAlpha(0.45f);
+        }
+        picture.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        if (!has) {
+            ImageView lock = new ImageView(this);
+            lock.setImageDrawable(Icons.of(this, Icons.Type.LOCK, Palette.DARK_GRAY, 20));
+            lock.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            picture.addView(lock, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
+        }
+        cell.addView(picture, Ui.lp(Ui.dp(this, 64), Ui.dp(this, 64)));
+
+        TextView name = Ui.text(this, nameOf(id), 13, has ? Palette.INK : Palette.TAB_IDLE, true);
+        name.setGravity(Gravity.CENTER);
+        name.setMaxLines(2);
+        cell.addView(Ui.top(this, name, 6));
+        String state = wearing ? "착용 중"
+                : has ? "보유" : item != null && item.milestone > 0 ? item.milestone + "회 보상" : "미보유";
+        TextView label = Ui.text(this, state, 11, wearing ? Palette.DARK_RED : Palette.MUTED, false);
+        label.setGravity(Gravity.CENTER);
+        cell.addView(Ui.top(this, label, 2));
+        cell.setContentDescription(nameOf(id) + ", " + state);
+        cell.setSelected(wearing);
+        cell.setOnClickListener(view -> pick(id, has, item));
+        return cell;
+    }
+
+    private void pick(String id, boolean has, Clothes.Item item) {
+        if (saving) {
+            return;
+        }
+        if (!has) {
+            Toast.makeText(this, item != null && item.milestone > 0
+                    ? "누적 수집 " + item.milestone + "회를 채우면 받을 수 있어요"
+                    : "아직 가지고 있지 않은 의복이에요", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        draft.put(slot, id.equals(draft.get(slot)) ? null : id);
+        Ui.status(status, null);
+        renderAll();
+    }
+
+    private List<String> changedSlots() {
+        List<String> changed = new ArrayList<>();
+        for (String value : Clothes.SLOTS) {
+            if (!Objects.equals(saved.get(value), draft.get(value))) {
+                changed.add(value);
+            }
+        }
+        return changed;
+    }
+
+    private void saveWearing() {
+        List<String> changed = changedSlots();
+        if (changed.isEmpty() || saving) {
+            return;
+        }
+        Map<String, String> wanted = new HashMap<>(draft);
+        String token = Session.token(this);
+        saving = true;
+        renderAll();
+        JSONObject[] last = {null};
+        Async.run(this, () -> {
+            for (String value : changed) {
+                last[0] = api.putWearing(token, new JSONObject().put("slot", value)
+                        .put("item_id", wanted.get(value) == null ? JSONObject.NULL : wanted.get(value)));
+            }
+            return last[0];
+        }, result -> {
+            saving = false;
+            applyWearing(result);
+            Toast.makeText(this, "착용을 저장했어요", Toast.LENGTH_SHORT).show();
+            renderAll();
+        }, error -> {
+            saving = false;
+            if (last[0] != null) {
+                applyWearing(last[0]);
+            }
+            Ui.status(status, "FORBIDDEN".equals(ErrorText.code(error))
+                    ? "가지고 있지 않은 의복은 입을 수 없어요" : ErrorText.forError(error));
+            renderAll();
+        });
+    }
+
+    /** Takes the server's wearing state as saved; keeps unsaved picks for the other slots. */
+    private void applyWearing(JSONObject response) {
+        JSONObject wearing = response == null ? null : response.optJSONObject("wearing");
+        if (wearing == null) {
+            return;
+        }
+        for (String value : Clothes.SLOTS) {
+            String server = Json.str(wearing, value);
+            boolean wasPending = !Objects.equals(saved.get(value), draft.get(value));
+            saved.put(value, server);
+            if (!wasPending || Objects.equals(server, draft.get(value))) {
+                draft.put(value, server);
+            }
+        }
+    }
+}

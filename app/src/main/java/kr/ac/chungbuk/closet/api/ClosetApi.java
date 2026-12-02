@@ -10,6 +10,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 public final class ClosetApi {
     public static final class ApiFailure extends IOException {
@@ -47,6 +48,63 @@ public final class ClosetApi {
 
     public JSONObject createCollection(String token, String payload) throws IOException, JSONException {
         return request("POST", "/v1/collections", token, payload, 201);
+    }
+
+    /** A4. lat and lng are sent together or not at all. */
+    public JSONObject getRecommendation(String token, Double lat, Double lng) throws IOException, JSONException {
+        String query = lat != null && lng != null
+                ? String.format(Locale.US, "?lat=%.6f&lng=%.6f", lat, lng) : "";
+        return request("GET", "/v1/recommendation" + query, token, null, 200);
+    }
+
+    /** A5 */
+    public JSONObject getMap(String token) throws IOException, JSONException {
+        return request("GET", "/v1/map", token, null, 200);
+    }
+
+    /** A7. Body: feel, band, feel_temp_c. */
+    public JSONObject createFeedback(String token, JSONObject feedback) throws IOException, JSONException {
+        return request("POST", "/v1/feedback", token, feedback.toString(), 200);
+    }
+
+    /** A8 */
+    public JSONObject getCloset(String token) throws IOException, JSONException {
+        return request("GET", "/v1/closet", token, null, 200);
+    }
+
+    /** A9. Body: slot, item_id (null clears the slot). */
+    public JSONObject putWearing(String token, JSONObject wearing) throws IOException, JSONException {
+        return request("PUT", "/v1/closet/wearing", token, wearing.toString(), 200);
+    }
+
+    /** A10 */
+    public JSONObject listPoints(String token, int limit) throws IOException, JSONException {
+        return request("GET", "/v1/points?limit=" + limit, token, null, 200);
+    }
+
+    /** A11 */
+    public JSONObject listRewards(String token) throws IOException, JSONException {
+        return request("GET", "/v1/rewards", token, null, 200);
+    }
+
+    /** A12. Body: request_id, reward_id. Retries must reuse the same request_id. */
+    public JSONObject createRedemption(String token, JSONObject redemption) throws IOException, JSONException {
+        return request("POST", "/v1/redemptions", token, redemption.toString(), 201);
+    }
+
+    /** A13 */
+    public JSONObject listCoupons(String token) throws IOException, JSONException {
+        return request("GET", "/v1/coupons", token, null, 200);
+    }
+
+    /** A14. Body: request_id, request_type, optional message. Retries must reuse the same request_id. */
+    public JSONObject createRequest(String token, JSONObject customRequest) throws IOException, JSONException {
+        return request("POST", "/v1/requests", token, customRequest.toString(), 201);
+    }
+
+    /** A15 */
+    public JSONObject listRequests(String token) throws IOException, JSONException {
+        return request("GET", "/v1/requests", token, null, 200);
     }
 
     private JSONObject request(String method, String path, String token, String payload, int expected)

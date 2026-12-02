@@ -3,6 +3,8 @@ package kr.ac.chungbuk.closet;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.location.LocationManager;
@@ -16,6 +18,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import kr.ac.chungbuk.closet.api.ClosetApi;
 import kr.ac.chungbuk.closet.ble.BleScanner;
@@ -25,7 +28,9 @@ import kr.ac.chungbuk.closet.ble.PacketSelection;
 import kr.ac.chungbuk.closet.ble.SensorIntegration;
 import kr.ac.chungbuk.closet.ble.SensorPacket;
 import kr.ac.chungbuk.closet.collect.CollectResult;
+import kr.ac.chungbuk.closet.collect.CollectResultActivity;
 import kr.ac.chungbuk.closet.collect.CollectionUpload;
+import kr.ac.chungbuk.closet.home.HomeActivity;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput.Style;
 
@@ -43,6 +48,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    /** Which screen to open: U1 setup, U10 settings or U4 collect. Without it, saved users go home. */
+    public static final String EXTRA_SCREEN = "kr.ac.chungbuk.closet.SCREEN";
+    public static final String SCREEN_SETUP = "setup";
+    public static final String SCREEN_SETTINGS = "settings";
+    public static final String SCREEN_COLLECT = "collect";
     private static final int BLE_PERMISSION_REQUEST = 1;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
 
@@ -65,11 +75,26 @@ public final class MainActivity extends Activity {
         api = new ClosetApi(BuildConfig.API_URL);
         uploads = new CollectionUpload(storage, api);
         scanner = new BleScanner(this);
-        if (storage.contains("styles")) {
+        String screen = getIntent().getStringExtra(EXTRA_SCREEN);
+        if (SCREEN_SETTINGS.equals(screen)) {
+            showProfile(true);
+        } else if (SCREEN_COLLECT.equals(screen)) {
             showCollect("");
-        } else {
+        } else if (SCREEN_SETUP.equals(screen) || !storage.contains("styles")) {
             showProfile(false);
+        } else {
+            openHome();
         }
+    }
+
+    public static Intent intent(Context context, String screen) {
+        return new Intent(context, MainActivity.class).putExtra(EXTRA_SCREEN, screen);
+    }
+
+    private void openHome() {
+        startActivity(new Intent(this, HomeActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
     }
 
     private void startScreen(String title) {
@@ -149,7 +174,13 @@ public final class MainActivity extends Activity {
         updateStyleLabels(selected, styleButtons);
         status = text("", 16);
         Button save = button("저장", () -> {});
-        Button back = editing ? button("돌아가기", () -> showCollect("")) : null;
+        Button back = editing ? button("돌아가기", () -> {
+            if (SCREEN_SETTINGS.equals(getIntent().getStringExtra(EXTRA_SCREEN))) {
+                finish();
+            } else {
+                showCollect("");
+            }
+        }) : null;
         save.setOnClickListener(view -> {
             try {
                 if (selected.isEmpty()) {
@@ -245,7 +276,10 @@ public final class MainActivity extends Activity {
                         .putString("bmi_band", request.getString("bmi_band")).commit()) {
                     throw new IOException("Could not persist the completed setup");
                 }
-                onScreen(() -> showCollect("설정을 저장했어요."));
+                onScreen(() -> {
+                    Toast.makeText(this, "설정을 저장했어요.", Toast.LENGTH_SHORT).show();
+                    openHome();
+                });
             } catch (IOException | JSONException e) {
                 onScreen(() -> {
                     status.setText(messageFor(e));
@@ -395,15 +429,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showUploadReceipt(CollectResult result) {
-        // U5 can take this same result object when its screen is available.
-        String labMessage;
-        switch (result.labStatus) {
-            case SENT: labMessage = "연구실 전송 완료"; break;
-            case FAILED: labMessage = "연구실 전송 실패 (재시도 " + result.labRetries + "회)"; break;
-            case UNCONFIGURED: labMessage = "연구실 전송 설정 대기"; break;
-            default: labMessage = getString(R.string.lab_result_unknown);
-        }
-        showCollect("수집 저장 완료 · " + result.sensorName + "\n" + labMessage);
+        // U5 shows the saved collection, including the lab status and 0P reasons.
+        startActivity(CollectResultActivity.intent(this, result));
+        finish();
     }
 
     private boolean isLocationEnabled() {
