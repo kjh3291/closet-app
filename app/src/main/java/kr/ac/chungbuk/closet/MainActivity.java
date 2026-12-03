@@ -293,10 +293,6 @@ public final class MainActivity extends Activity {
             status.setText(R.string.location_services_disabled);
             return;
         }
-        if (SensorIntegration.DECODER == null) {
-            status.setText("실제 센서의 광고 패킷 규격이 연결되면 수집할 수 있어요.");
-            return;
-        }
         scanning = true;
         updateCollectButtons();
         scanner.start(SensorIntegration.DECODER, new BleScanner.Listener() {
@@ -307,7 +303,7 @@ public final class MainActivity extends Activity {
             @Override public void onComplete(PacketSelection.Result result) {
                 scanning = false;
                 if (result.packet != null) {
-                    upload(result.packet, SensorIntegration.LAB_TRANSPORT);
+                    upload(result.packet, SensorIntegration.labTransport(MainActivity.this));
                 } else {
                     status.setText(messageForCode(result.error.name()));
                     updateCollectButtons();

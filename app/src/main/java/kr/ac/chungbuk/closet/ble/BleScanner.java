@@ -21,7 +21,7 @@ public final class BleScanner {
 
     public interface Decoder {
         // Return null for advertisements from unrelated devices.
-        SensorPacket decode(ScanRecord record, int rssi);
+        SensorPacket decode(ScanRecord record, String address, int rssi);
     }
 
     public interface Listener {
@@ -63,10 +63,14 @@ public final class BleScanner {
                             return;
                         }
                         try {
-                            SensorPacket packet = decoder.decode(result.getScanRecord(), result.getRssi());
+                            SensorPacket packet = decoder.decode(result.getScanRecord(),
+                                    result.getDevice().getAddress(), result.getRssi());
                             if (packet != null) {
                                 packets.add(packet);
                             }
+                        } catch (SecurityException e) {
+                            stop();
+                            listener.onError("블루투스와 위치 권한을 허용해 주세요.");
                         } catch (IllegalArgumentException ignored) {
                             // A malformed advertisement must not end the scan.
                         }
