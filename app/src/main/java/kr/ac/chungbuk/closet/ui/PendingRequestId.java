@@ -2,9 +2,6 @@ package kr.ac.chungbuk.closet.ui;
 
 import android.content.SharedPreferences;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.io.IOException;
 import java.util.UUID;
 
@@ -21,24 +18,14 @@ public final class PendingRequestId {
 
     /** Call off the main thread: the id is committed before the request is sent. */
     public static String idFor(SharedPreferences storage, String key, String content) throws IOException {
+        // Stored as "<request_id>\n<content>"; a UUID never contains a line break.
         String stored = storage.getString(key, null);
-        if (stored != null) {
-            try {
-                JSONObject pending = new JSONObject(stored);
-                if (content.equals(pending.optString("content")) && !pending.optString("request_id").isEmpty()) {
-                    return pending.getString("request_id");
-                }
-            } catch (JSONException ignored) {
-                // A damaged entry is replaced below.
-            }
+        int split = stored == null ? -1 : stored.indexOf('\n');
+        if (split > 0 && content.equals(stored.substring(split + 1))) {
+            return stored.substring(0, split);
         }
         String id = UUID.randomUUID().toString();
-        String entry;
-        try {
-            entry = new JSONObject().put("request_id", id).put("content", content).toString();
-        } catch (JSONException e) {
-            throw new IOException("Could not record the request id", e);
-        }
+        String entry = id + "\n" + content;
         if (!storage.edit().putString(key, entry).commit()) {
             throw new IOException("Could not persist the request id");
         }
