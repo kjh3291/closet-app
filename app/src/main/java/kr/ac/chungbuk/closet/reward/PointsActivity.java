@@ -94,15 +94,16 @@ public final class PointsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        load();
+        load(null);
     }
 
-    private void load() {
+    /** @param notice message to show after the refresh, or null to clear it */
+    private void load(String notice) {
         String token = Session.token(this);
         Async.run(this, () -> new JSONObject[]{
                 api.getProfile(token), api.listPoints(token, HISTORY_LIMIT), api.listRewards(token)
         }, result -> {
-            Ui.status(status, null);
+            Ui.status(status, notice);
             render(result[0], result[1], result[2]);
         }, error -> Ui.status(status, ErrorText.forError(error)));
     }
@@ -186,7 +187,7 @@ public final class PointsActivity extends Activity {
                 .setTitle(reward.optString("name"))
                 .setMessage(Format.points(reward.optInt("cost")) + "를 써서 쿠폰으로 교환할까요?\n교환 후 "
                         + reward.optInt("valid_days") + "일 안에 사용해야 해요.")
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton("취소", null)
                 .setPositiveButton("교환하기", (dialog, which) -> redeem(reward.optInt("id")))
                 .show();
     }
@@ -220,13 +221,14 @@ public final class PointsActivity extends Activity {
                             startActivity(new Intent(this, CouponsActivity.class)))
                     .setNegativeButton("닫기", null)
                     .show();
-            load();
+            load(null);
         }, error -> {
             redeeming = false;
-            Ui.status(status, ErrorText.keepForRetry(error)
-                    ? ErrorText.forError(error) + " 다시 누르면 같은 교환 요청으로 보내요."
-                    : ErrorText.forError(error));
-            load();
+            if (ErrorText.keepForRetry(error)) {
+                Ui.status(status, ErrorText.forError(error) + " 다시 누르면 같은 교환 요청으로 보내요.");
+            } else {
+                load(ErrorText.forError(error)); // balance or stock changed: refresh but keep the reason
+            }
         });
     }
 

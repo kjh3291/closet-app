@@ -53,6 +53,10 @@ public final class SensorMapView extends View {
     private final List<Sensor> sensors = new ArrayList<>();
     private float[] xs = new float[0];
     private float[] ys = new float[0];
+    private String[] tagLabels = new String[0];
+    private float[] tagWidths = new float[0];
+    private RectF[] placed = new RectF[0];
+    private float tagHeight;
     private Double userLat;
     private Double userLng;
     private float userX;
@@ -70,7 +74,6 @@ public final class SensorMapView extends View {
     private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint user = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scale = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF rect = new RectF();
     private final Path frame = new Path();
 
     public SensorMapView(Context context) {
@@ -140,6 +143,17 @@ public final class SensorMapView extends View {
         int count = sensors.size();
         xs = new float[count];
         ys = new float[count];
+        tagLabels = new String[count];
+        tagWidths = new float[count];
+        placed = new RectF[count + 1]; // every tag plus the selected sensor's name
+        placed[count] = new RectF();
+        tagHeight = Ui.dp(getContext(), 24);
+        for (int i = 0; i < count; i++) {
+            Double value = sensors.get(i).temperatureC;
+            tagLabels[i] = value == null ? "—" : Format.temp(value);
+            tagWidths[i] = markerText.measureText(tagLabels[i]) + Ui.dp(getContext(), 16);
+            placed[i] = new RectF();
+        }
         int width = getWidth();
         int height = getHeight();
         if (count == 0 || width == 0 || height == 0) {
@@ -212,28 +226,73 @@ public final class SensorMapView extends View {
             canvas.drawCircle(userX, userY, Ui.dp(getContext(), 6), outline);
         }
 
-        boolean names = sensors.size() <= 12;
-        float height = Ui.dp(getContext(), 24);
-        float pill = Ui.dp(getContext(), 12);
-        for (int i = 0; i < sensors.size() && i < xs.length; i++) {
+        int count = Math.min(sensors.size(), xs.length);
+        int selectedIndex = -1;
+        float dot = Ui.dp(getContext(), 6);
+        // Every sensor gets a colored dot, so dense areas stay readable.
+        for (int i = 0; i < count; i++) {
             Sensor sensor = sensors.get(i);
-            String value = sensor.temperatureC == null ? "—" : Format.temp(sensor.temperatureC);
-            float width = markerText.measureText(value) + Ui.dp(getContext(), 16);
-            rect.set(xs[i] - width / 2, ys[i] - height / 2, xs[i] + width / 2, ys[i] + height / 2);
+            if (selected != null && selected.id.equals(sensor.id)) {
+                selectedIndex = i;
+            }
             marker.setColor(stateColor(sensor.state));
-            canvas.drawRoundRect(rect, pill, pill, marker);
-            boolean isSelected = selected != null && selected.id.equals(sensor.id);
+            canvas.drawCircle(xs[i], ys[i], dot, marker);
+            canvas.drawCircle(xs[i], ys[i], dot, outline);
+        }
+        // Temperature tags only where they do not cover another tag; the selected sensor goes first.
+        boolean names = count <= 12;
+        int placedCount = 0;
+        for (int turn = -1; turn < count; turn++) {
+            int i = turn < 0 ? selectedIndex : turn;
+            if (i < 0 || (turn >= 0 && i == selectedIndex)) {
+                continue;
+            }
+            boolean isSelected = i == selectedIndex;
+            float top = ys[i] - tagHeight - dot;
+            RectF tag = placed[placedCount];
+            tag.set(xs[i] - tagWidths[i] / 2, top, xs[i] + tagWidths[i] / 2, top + tagHeight);
+            if (!isSelected && overlaps(tag, placedCount)) {
+                continue;
+            }
+            placedCount++;
+            marker.setColor(stateColor(sensors.get(i).state));
+            canvas.drawRoundRect(tag, tagHeight / 2, tagHeight / 2, marker);
             outline.setColor(isSelected ? Palette.INK : Palette.WHITE);
-            canvas.drawRoundRect(rect, pill, pill, outline);
+            canvas.drawRoundRect(tag, tagHeight / 2, tagHeight / 2, outline);
             outline.setColor(Palette.WHITE);
-            canvas.drawText(value, xs[i], ys[i] - (markerText.descent() + markerText.ascent()) / 2, markerText);
-            if (names || isSelected) {
-                float y = ys[i] + height / 2 + Ui.dp(getContext(), 13);
-                canvas.drawText(sensor.name, xs[i], y, halo);
-                canvas.drawText(sensor.name, xs[i], y, label);
+            canvas.drawText(tagLabels[i], tag.centerX(),
+                    tag.centerY() - (markerText.descent() + markerText.ascent()) / 2, markerText);
+            if (isSelected) {
+                // Keep the selected sensor's name clear of the tags placed after it.
+                float half = label.measureText(sensors.get(i).name) / 2 + Ui.dp(getContext(), 4);
+                float nameTop = ys[i] + dot + Ui.dp(getContext(), 2);
+                placed[placedCount++].set(xs[i] - half, nameTop, xs[i] + half, nameTop + Ui.dp(getContext(), 16));
+            } else if (names) {
+                drawName(canvas, i, dot);
             }
         }
+        if (selectedIndex >= 0) {
+            drawName(canvas, selectedIndex, dot); // last, so no tag covers it
+        }
         canvas.restore();
+    }
+
+    private void drawName(Canvas canvas, int i, float dot) {
+        float y = ys[i] + dot + Ui.dp(getContext(), 14);
+        canvas.drawText(sensors.get(i).name, xs[i], y, halo);
+        canvas.drawText(sensors.get(i).name, xs[i], y, label);
+    }
+
+    private boolean overlaps(RectF tag, int placedCount) {
+        float gap = Ui.dp(getContext(), 2);
+        for (int k = 0; k < placedCount; k++) {
+            RectF other = placed[k];
+            if (tag.left < other.right + gap && other.left < tag.right + gap
+                    && tag.top < other.bottom + gap && other.top < tag.bottom + gap) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void drawScale(Canvas canvas) {

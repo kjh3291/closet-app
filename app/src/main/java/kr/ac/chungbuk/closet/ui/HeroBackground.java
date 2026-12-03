@@ -78,7 +78,7 @@ public final class HeroBackground {
                     dialog.dismiss();
                     changed.run();
                 })
-                .setNegativeButton(android.R.string.cancel, null)
+                .setNegativeButton("취소", null)
                 .show();
     }
 }
