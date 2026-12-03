@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -164,6 +165,9 @@ public final class ClosetApi {
             byte[] buffer = new byte[4096];
             int count;
             while ((count = input.read(buffer)) != -1) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Request was cancelled");
+                }
                 if (output.size() + count > 1024 * 1024) {
                     throw new IOException("Response exceeds 1 MiB");
                 }

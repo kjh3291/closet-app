@@ -12,20 +12,19 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.SocketTimeoutException;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public final class CollectionUpload {
     private static final String PENDING = "pending_collection";
+    // After the BLE scan (up to 10 s), leave time to render the outcome in the 15 s budget.
+    private static final long SERVER_TIMEOUT_SECONDS = 4;
     private final SharedPreferences storage;
     private final ClosetApi api;
-
-    public static final class LegacyPendingException extends IOException {
-        private LegacyPendingException() {
-            super("Pending collection was created under OpenAPI 0.2.0");
-        }
-    }
 
     public CollectionUpload(SharedPreferences storage, ClosetApi api) {
         this.storage = storage;
@@ -42,10 +41,8 @@ public final class CollectionUpload {
         JSONObject envelope;
         FutureTask<LabUpload.Result> labTask = null;
         if (pending != null) {
+            // The server accepts older pending bodies. Replay the original UUID and exact bytes.
             envelope = new JSONObject(pending);
-            if (isLegacy(envelope)) {
-                throw new LegacyPendingException();
-            }
         } else {
             if (sensor == null) {
                 return null;
@@ -73,7 +70,7 @@ public final class CollectionUpload {
         try {
             JSONObject response;
             try {
-                response = api.createCollection(token, envelope.getString("request"));
+                response = sendToServer(token, envelope.getString("request"));
             } finally {
                 if (labTask != null) {
                     saveLabResult(envelope, labTask);
@@ -90,15 +87,30 @@ public final class CollectionUpload {
         }
     }
 
-    public void discardLegacyPending() throws IOException, JSONException {
-        String pending = storage.getString(PENDING, null);
-        if (pending != null && isLegacy(new JSONObject(pending))) {
-            clearPending();
+    private JSONObject sendToServer(String token, String request)
+            throws IOException, JSONException, InterruptedException {
+        FutureTask<JSONObject> task = new FutureTask<>(() -> api.createCollection(token, request));
+        Thread worker = new Thread(task, "closet-collection-a6");
+        worker.setDaemon(true);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(SERVER_TIMEOUT_SECONDS);
+        worker.start();
+        try {
+            return task.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            // The server may already have stored the request. Keep its original body for retry.
+            throw new SocketTimeoutException("Collection response deadline exceeded");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException) {
+                throw (IOException) cause;
+            }
+            if (cause instanceof JSONException) {
+                throw (JSONException) cause;
+            }
+            throw new IOException("Collection request failed", cause);
+        } finally {
+            task.cancel(true);
         }
-    }
-
-    private static boolean isLegacy(JSONObject envelope) throws JSONException {
-        return new JSONObject(envelope.getString("request")).has("lab_sent");
     }
 
     private static FutureTask<LabUpload.Result> startLabUpload(

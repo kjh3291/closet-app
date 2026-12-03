@@ -1,7 +1,7 @@
 # closet-app
 
 캠퍼스 옷장 Android 앱 (Java, Android 8.0 / API 26 이상, BLE 지원 기기)
-API 명세 기준 (0.3.0): [`closet-project/api/openapi.yaml`](https://github.com/kjh3291/closet-project/blob/78ef0d96ef39cd9af2ad072ffa852b7501098dce/api/openapi.yaml)
+API 명세 기준 (0.3.1): [`closet-project/api/openapi.yaml`](https://github.com/kjh3291/closet-project/blob/ed15ffee4a8695e0f005e0a32195de22d7471eb3/api/openapi.yaml)
 
 ## 구조와 담당
 패키지: `kr.ac.chungbuk.closet`
@@ -31,12 +31,12 @@ Android Studio에서 이 레포를 열거나 JDK 17 이상과 Android SDK 36으�
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 ```
 
-서버가 준비되기 전에는 `closet-project`에서 이 앱과 호환되는 명세 0.3.0으로 Prism을 실행한다. 다음 명령은 현재 작업 브랜치를 바꾸지 않는다.
+서버가 준비되기 전에는 `closet-project`에서 이 앱과 호환되는 명세 0.3.1으로 Prism을 실행한다. 다음 명령은 현재 작업 브랜치를 바꾸지 않는다.
 
 ```bash
-git fetch origin docs/3-openapi-1130
+git fetch origin main
 mock_dir=$(mktemp -d)
-git show 78ef0d96ef39cd9af2ad072ffa852b7501098dce:api/openapi.yaml > "$mock_dir/openapi.yaml"
+git show ed15ffee4a8695e0f005e0a32195de22d7471eb3:api/openapi.yaml > "$mock_dir/openapi.yaml"
 npx @stoplight/prism-cli mock "$mock_dir/openapi.yaml"
 ```
 
@@ -51,7 +51,8 @@ npx @stoplight/prism-cli mock "$mock_dir/openapi.yaml"
 - 센서 공용 API v4에 따라 Service UUID `0x181A`의 광고를 파싱한다. 일반 센서는 8바이트이며, `opensrc1~5`는 13바이트 이상에서 앞 13바이트를 사용한다. 수업용 주소 매핑은 `S7`, `S15`, `S31`, `S32`, `S33`이다. `FixturePacket`은 기본 모의 서버 전용이다.
 - HTTPS 팀 서버로 설정한 빌드에서 유효한 실기기 패킷을 수집하면 연구실 `mode=mobile` 전송도 시도한다. 최초 전송과 최대 3회 재시도가 하나의 3초 제한 안에서 실행된다. 기본 Prism 빌드는 연구실 전송을 끈다.
 - 연구실 전송과 A6 업로드는 병렬로 실행한다. 연구실 전송 결과는 앱에 보관해 U5에 넘긴다. A6 요청에는 `lab_sent`를 보내지 않는다.
-- 네트워크 단절이나 재시도 가능 응답이 오면 같은 `request_id`와 본문으로 A6만 다시 보낸다. 0.2.0에서 남은 보류 본문은 기존 번호를 바꾸거나 자동 재전송하지 않는다. 앱에서 보류 기록 삭제를 확인한 뒤 새로 수집할 수 있다.
+- A6는 한 번에 최대 4초 동안 응답을 기다린다. 시간 초과나 재시도 가능 응답이 오면 같은 `request_id`와 본문으로 A6만 다시 보낸다. 서버는 0.2.0 보류 본문의 추가 필드를 무시하므로 이전 요청도 보관한 그대로 다시 보낸다.
+- A6의 `measured_at`과 연구실의 `time`은 같은 BLE 측정 초를 사용한다. 실기기 검증 시에는 연구실 최신값의 `mobile` 측정 시각(KST)을 UTC로 바꿔 같은 센서의 A6 시각과 비교한다.
 - 성공 응답의 `sensor_name`과 `temperature_c`를 사용한다. 센서 데이터와 연구실 전송 결과를 담은 `CollectResult`로 U5에 넘길 수 있다. 현재 앱은 수집 화면에 저장 완료 문구를 표시한다.
 
 ## 협업 규칙
