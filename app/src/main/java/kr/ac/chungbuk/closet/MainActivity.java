@@ -2,7 +2,6 @@ package kr.ac.chungbuk.closet;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.location.LocationManager;
@@ -34,6 +33,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Instant;
@@ -344,12 +344,6 @@ public final class MainActivity extends Activity {
                         showUploadReceipt(result);
                     }
                 });
-            } catch (CollectionUpload.LegacyPendingException e) {
-                onScreen(() -> {
-                    busy = false;
-                    updateCollectButtons();
-                    confirmDiscardLegacyCollection();
-                });
             } catch (IOException | JSONException | InterruptedException e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
@@ -361,33 +355,6 @@ public final class MainActivity extends Activity {
                 });
             }
         });
-    }
-
-    private void confirmDiscardLegacyCollection() {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.legacy_collection_title)
-                .setMessage(R.string.legacy_collection_message)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.legacy_collection_discard, (dialog, which) -> {
-                    busy = true;
-                    updateCollectButtons();
-                    NETWORK.execute(() -> {
-                        try {
-                            uploads.discardLegacyPending();
-                            onScreen(() -> {
-                                busy = false;
-                                showCollect(getString(R.string.legacy_collection_discarded));
-                            });
-                        } catch (IOException | JSONException e) {
-                            onScreen(() -> {
-                                busy = false;
-                                status.setText(messageFor(e));
-                                updateCollectButtons();
-                            });
-                        }
-                    });
-                })
-                .show();
     }
 
     private void showUploadReceipt(CollectResult result) {
@@ -464,6 +431,9 @@ public final class MainActivity extends Activity {
     }
 
     private String messageFor(Exception e) {
+        if (e instanceof SocketTimeoutException) {
+            return getString(R.string.server_response_timeout);
+        }
         if (e instanceof ClosetApi.ApiFailure) {
             ClosetApi.ApiFailure failure = (ClosetApi.ApiFailure) e;
             if (failure.status == 401) {
