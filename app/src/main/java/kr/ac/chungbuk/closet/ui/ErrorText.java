@@ -2,6 +2,8 @@ package kr.ac.chungbuk.closet.ui;
 
 import kr.ac.chungbuk.closet.api.ClosetApi;
 
+import java.net.SocketTimeoutException;
+
 /**
  * User-facing error text for the UI screens. Branches only on error.code.
  * Messages match the server defaults unified in closet-server PR #24 (src/lib/errors.ts DEFAULT_MESSAGE).
@@ -9,6 +11,8 @@ import kr.ac.chungbuk.closet.api.ClosetApi;
 public final class ErrorText {
     public static final String NETWORK = "서버 응답을 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.";
     public static final String UNKNOWN = "서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.";
+    /** Same text as R.string.server_response_timeout used by U1·U4·U10. */
+    public static final String TIMEOUT = "서버 응답이 늦어지고 있어요. 잠시 후 다시 시도해 주세요.";
 
     private ErrorText() {}
 
@@ -45,6 +49,9 @@ public final class ErrorText {
     }
 
     public static String forError(Exception e) {
+        if (e instanceof SocketTimeoutException) {
+            return TIMEOUT;
+        }
         if (e instanceof ClosetApi.ApiFailure) {
             return forCode(((ClosetApi.ApiFailure) e).code);
         }

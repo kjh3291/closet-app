@@ -36,4 +36,10 @@ public class ErrorTextTest {
         assertEquals(ErrorText.UNKNOWN, ErrorText.forCode("SOMETHING_NEW"));
         assertEquals(ErrorText.NETWORK, ErrorText.forError(new java.io.IOException("offline")));
     }
+
+    @Test public void timeoutsMatchTheCollectScreenAndKeepTheRequestForRetry() {
+        java.net.SocketTimeoutException timeout = new java.net.SocketTimeoutException("Read timed out");
+        assertEquals("서버 응답이 늦어지고 있어요. 잠시 후 다시 시도해 주세요.", ErrorText.forError(timeout));
+        org.junit.Assert.assertTrue(ErrorText.keepForRetry(timeout));
+    }
 }
