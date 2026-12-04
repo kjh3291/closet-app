@@ -82,7 +82,7 @@ public final class HomeActivity extends Activity {
     private JSONObject recommendation;
     private JSONObject map;
     private Location location;
-    private boolean locationRequested;
+    private final LocationLookupGate locationLookup = new LocationLookupGate();
     private boolean sending;
     private int generation;
 
@@ -256,11 +256,10 @@ public final class HomeActivity extends Activity {
         date.setText(KoreanTime.date(Instant.now()));
         location = DeviceLocation.lastKnown(this);
         load(token);
-        if (location == null && !locationRequested && DeviceLocation.hasPrecisePermission(this)) {
-            locationRequested = true;
+        if (location == null && DeviceLocation.hasPrecisePermission(this) && locationLookup.tryStart()) {
             DeviceLocation.requestCurrent(this, found -> {
                 // Allow the next onResume to ask again when this lookup failed.
-                locationRequested = false;
+                locationLookup.finish();
                 if (found != null) {
                     location = found;
                     load(Session.token(this));
@@ -534,7 +533,7 @@ public final class HomeActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == LOCATION_REQUEST) {
-            locationRequested = false;
+            locationLookup.finish();
             refresh();
         }
     }
