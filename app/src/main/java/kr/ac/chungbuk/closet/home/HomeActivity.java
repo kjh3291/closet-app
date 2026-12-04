@@ -259,6 +259,8 @@ public final class HomeActivity extends Activity {
         if (location == null && !locationRequested && DeviceLocation.hasPrecisePermission(this)) {
             locationRequested = true;
             DeviceLocation.requestCurrent(this, found -> {
+                // Allow the next onResume to ask again when this lookup failed.
+                locationRequested = false;
                 if (found != null) {
                     location = found;
                     load(Session.token(this));
@@ -494,7 +496,8 @@ public final class HomeActivity extends Activity {
             hint = "위치 서비스를 켜면 근처 센서를 찾을 수 있어요";
         } else if (location == null) {
             show = false;
-            hint = "현재 위치를 확인하지 못해 수집 버튼을 숨겼어요";
+            hint = "현재 위치를 확인하지 못해 수집 버튼을 숨겼어요 · 다시 찾기 ›";
+            collectHint.setOnClickListener(view -> refresh());
         } else if (map == null) {
             show = false;
             hint = "센서 위치를 불러오지 못해 수집 버튼을 숨겼어요";
