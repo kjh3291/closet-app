@@ -53,6 +53,28 @@ public final class AssetImages {
         return bitmap;
     }
 
+    /** A smaller copy of an opaque image (every sampleSize-th pixel), for previews. */
+    public static Bitmap sampled(Context context, String path, int sampleSize) {
+        String key = path + "@" + sampleSize;
+        Bitmap cached = CACHE.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        Bitmap bitmap = null;
+        try (InputStream input = context.getAssets().open(path)) {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inPreferredConfig = Bitmap.Config.RGB_565;
+            options.inSampleSize = sampleSize;
+            bitmap = BitmapFactory.decodeStream(input, null, options);
+        } catch (IOException ignored) {
+            // Missing preview: the cell keeps its plain background.
+        }
+        if (bitmap != null) {
+            CACHE.put(key, bitmap);
+        }
+        return bitmap;
+    }
+
     public static Bitmap clothes(Context context, String itemId) {
         return isSafeId(itemId) ? load(context, "clothes/" + itemId + ".png", false) : null;
     }
