@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -14,6 +15,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 
 /**
  * B-plan screen frame: a hero on top (white text), a white card that overlaps the hero by 24dp with
@@ -27,10 +29,15 @@ public final class ScreenFrame {
     private final Activity activity;
     private final ImageView heroImage;
     private final boolean photo;
+    /** Holds the scrolling page; bottom bars and notices float over its lower edge. */
+    private final FrameLayout body;
+    private TextView notice;
+    private final Runnable hideNotice = this::hideNotice;
 
     private ScreenFrame(Activity activity, FrameLayout heroContent, LinearLayout card, ScrollView scroll,
-                        ImageView heroImage, boolean photo) {
+                        ImageView heroImage, boolean photo, FrameLayout body) {
         this.activity = activity;
+        this.body = body;
         this.heroContent = heroContent;
         this.card = card;
         this.scroll = scroll;
@@ -86,7 +93,9 @@ public final class ScreenFrame {
         cardParams.topMargin = -Ui.dp(activity, 24);
         column.addView(card, cardParams);
 
-        root.addView(scroll, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f));
+        FrameLayout body = new FrameLayout(activity);
+        body.addView(scroll, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        root.addView(body, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f));
         View tabs = tab == null ? null : BottomTabs.create(activity, tab);
         if (tabs != null) {
             root.addView(tabs, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
@@ -125,7 +134,7 @@ public final class ScreenFrame {
             return insets;
         });
 
-        ScreenFrame frame = new ScreenFrame(activity, content, card, scroll, image, photo);
+        ScreenFrame frame = new ScreenFrame(activity, content, card, scroll, image, photo, body);
         frame.refreshBackground();
         return frame;
     }
@@ -138,6 +147,47 @@ public final class ScreenFrame {
         }
         Bitmap bitmap = HeroBackground.bitmap(activity);
         heroImage.setImageBitmap(bitmap);
+    }
+
+    /** Pins a bar to the bottom of the page, above the tabs. The caller shows and hides it. */
+    public void addBottomBar(View bar) {
+        body.addView(bar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+    }
+
+    /**
+     * Short dark notice near the bottom. A new notice replaces the current one at once instead of
+     * queueing like a Toast.
+     *
+     * @param bottomPx distance from the bottom of the page, e.g. above a visible bottom bar
+     */
+    public void notice(CharSequence message, int bottomPx) {
+        if (notice == null) {
+            notice = Ui.text(activity, "", 13, Palette.WHITE, false);
+            notice.setGravity(Gravity.CENTER);
+            notice.setBackground(Ui.round(0xE61B1F27, Ui.dp(activity, 999)));
+            int side = Ui.dp(activity, 16);
+            notice.setPadding(side, Ui.dp(activity, 10), side, Ui.dp(activity, 10));
+            notice.setElevation(Ui.dp(activity, 6));
+            notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            notice.setAlpha(0f);
+            notice.setVisibility(View.GONE);
+            body.addView(notice, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        }
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) notice.getLayoutParams();
+        params.bottomMargin = bottomPx + Ui.dp(activity, 12);
+        notice.setLayoutParams(params);
+        notice.setText(message);
+        notice.removeCallbacks(hideNotice);
+        notice.animate().cancel();
+        notice.setVisibility(View.VISIBLE);
+        notice.bringToFront();
+        notice.animate().alpha(1f).setDuration(120).start();
+        notice.postDelayed(hideNotice, 1600);
+    }
+
+    private void hideNotice() {
+        notice.animate().alpha(0f).setDuration(160).withEndAction(() -> notice.setVisibility(View.GONE)).start();
     }
 
     @SuppressWarnings("deprecation")

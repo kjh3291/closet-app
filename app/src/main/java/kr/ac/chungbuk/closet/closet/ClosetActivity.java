@@ -12,7 +12,6 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import kr.ac.chungbuk.closet.api.ClosetApi;
 import kr.ac.chungbuk.closet.ui.AssetImages;
@@ -53,7 +52,11 @@ public final class ClosetActivity extends Activity {
     private final Button[] slotTabs = new Button[Clothes.SLOTS.length];
     private LinearLayout grid;
     private TextView status;
+    /** Pops up from the bottom only while the outfit differs from the saved one. */
+    private LinearLayout saveBar;
     private Button save;
+    private Button revert;
+    private boolean barShown;
 
     /** item_id → name for owned items (server names win over the catalog). */
     private final Map<String, String> owned = new LinkedHashMap<>();
@@ -151,10 +154,57 @@ public final class ClosetActivity extends Activity {
         status = Ui.text(this, "", 13, Palette.DARK_RED, false);
         Ui.status(status, null);
         card.addView(Ui.top(this, status, 10));
-        card.addView(Ui.filler(this));
+        buildSaveBar();
+    }
+
+    private void buildSaveBar() {
+        saveBar = Ui.row(this);
+        saveBar.setBackground(Ui.round(Palette.WHITE, 0));
+        saveBar.setElevation(Ui.dp(this, 12));
+        int side = Ui.dp(this, 16);
+        saveBar.setPadding(side, Ui.dp(this, 12), side, Ui.dp(this, 12));
+        revert = Ui.secondary(this, "되돌리기");
+        revert.setOnClickListener(view -> {
+            draft.clear();
+            draft.putAll(saved);
+            Ui.status(status, null);
+            renderAll();
+        });
+        saveBar.addView(revert, new LinearLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 48)));
         save = Ui.primary(this, "착용 저장");
         save.setOnClickListener(view -> saveWearing());
-        card.addView(Ui.top(this, save, 14));
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
+        saveParams.setMarginStart(Ui.dp(this, 10));
+        saveBar.addView(save, saveParams);
+        saveBar.setVisibility(View.GONE);
+        frame.addBottomBar(saveBar);
+    }
+
+    /** Slides the save bar up when there is something to save and down when there is not. */
+    private void showSaveBar(boolean show) {
+        if (show == barShown) {
+            return;
+        }
+        barShown = show;
+        saveBar.animate().cancel();
+        if (show) {
+            saveBar.setVisibility(View.VISIBLE);
+            saveBar.measure(View.MeasureSpec.makeMeasureSpec(frame.scroll.getWidth(), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.UNSPECIFIED);
+            int height = saveBar.getMeasuredHeight();
+            frame.scroll.setClipToPadding(false);
+            frame.scroll.setPadding(0, 0, 0, height);
+            saveBar.setTranslationY(height);
+            saveBar.animate().translationY(0).setDuration(180).start();
+        } else {
+            frame.scroll.setPadding(0, 0, 0, 0);
+            saveBar.animate().translationY(saveBar.getHeight()).setDuration(160)
+                    .withEndAction(() -> saveBar.setVisibility(View.GONE)).start();
+        }
+    }
+
+    private int noticeOffset() {
+        return barShown ? saveBar.getHeight() : 0;
     }
 
     private void load() {
@@ -234,8 +284,10 @@ public final class ClosetActivity extends Activity {
         }
         renderGrid();
         boolean changed = !changedSlots().isEmpty();
-        save.setText(saving ? "저장하는 중…" : changed ? "착용 저장" : "저장할 변경이 없어요");
-        Ui.enable(save, loaded && changed && !saving);
+        save.setText(saving ? "저장하는 중…" : "착용 저장");
+        Ui.enable(save, !saving);
+        Ui.enable(revert, !saving);
+        showSaveBar(loaded && (changed || saving));
     }
 
     private String nameOf(String id) {
@@ -342,9 +394,9 @@ public final class ClosetActivity extends Activity {
             return;
         }
         if (!has) {
-            Toast.makeText(this, item != null && item.milestone > 0
+            frame.notice(item != null && item.milestone > 0
                     ? "누적 수집 " + item.milestone + "회를 채우면 받을 수 있어요"
-                    : "아직 가지고 있지 않은 의복이에요", Toast.LENGTH_SHORT).show();
+                    : "아직 가지고 있지 않은 의복이에요", noticeOffset());
             return;
         }
         draft.put(slot, id.equals(draft.get(slot)) ? null : id);
@@ -381,8 +433,8 @@ public final class ClosetActivity extends Activity {
         }, result -> {
             saving = false;
             applyWearing(result);
-            Toast.makeText(this, "착용을 저장했어요", Toast.LENGTH_SHORT).show();
             renderAll();
+            frame.notice("착용을 저장했어요", noticeOffset());
         }, error -> {
             saving = false;
             if (last[0] != null) {

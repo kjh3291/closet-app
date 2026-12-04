@@ -106,6 +106,14 @@ public final class HomeActivity extends Activity {
     }
 
     private void buildHero(FrameLayout hero) {
+        // Avatar first so the temperature text stays on top if a wide value reaches it.
+        avatar = new AvatarView(this);
+        FrameLayout.LayoutParams avatarParams = new FrameLayout.LayoutParams(
+                Ui.dp(this, 164), Ui.dp(this, 198), Gravity.BOTTOM | Gravity.END);
+        avatarParams.bottomMargin = -Ui.dp(this, 16);
+        avatarParams.setMarginEnd(-Ui.dp(this, 6));
+        hero.addView(avatar, avatarParams);
+
         LinearLayout column = Ui.column(this);
         hero.addView(column, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
@@ -153,12 +161,6 @@ public final class HomeActivity extends Activity {
         breakdown.setLineSpacing(0, 1.25f);
         breakdown.setMaxWidth(Ui.dp(this, 200));
         column.addView(Ui.top(this, breakdown, 8));
-
-        avatar = new AvatarView(this);
-        FrameLayout.LayoutParams avatarParams = new FrameLayout.LayoutParams(
-                Ui.dp(this, 128), Ui.dp(this, 154), Gravity.BOTTOM | Gravity.END);
-        avatarParams.bottomMargin = -Ui.dp(this, 16);
-        hero.addView(avatar, avatarParams);
     }
 
     private void buildCard(LinearLayout card) {
