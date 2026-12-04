@@ -160,7 +160,11 @@ public final class ClosetActivity extends Activity {
     private void load() {
         String token = Session.token(this);
         Async.run(this, () -> api.getCloset(token), this::apply,
-                error -> Ui.status(status, ErrorText.forError(error)));
+                error -> {
+                    if (!Session.restartIfUnauthorized(this, error)) {
+                        Ui.status(status, ErrorText.forError(error));
+                    }
+                });
     }
 
     private void apply(JSONObject closet) {
@@ -384,6 +388,9 @@ public final class ClosetActivity extends Activity {
             Toast.makeText(this, "착용을 저장했어요", Toast.LENGTH_SHORT).show();
             renderAll();
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             saving = false;
             if (last[0] != null) {
                 applyWearing(last[0]);

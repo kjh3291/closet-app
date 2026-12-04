@@ -38,6 +38,7 @@ public final class PointsActivity extends Activity {
     private ClosetApi api;
     private TextView balance;
     private TextView today;
+    private TextView capNote;
     private ProgressLine todayBar;
     private TextView status;
     private LinearLayout rewards;
@@ -81,8 +82,8 @@ public final class PointsActivity extends Activity {
         todayBar = new ProgressLine(this);
         card.addView(todayBar, Ui.lp(Ui.MATCH, Ui.dp(this, 8)));
         Ui.top(this, todayBar, 8);
-        card.addView(Ui.top(this, Ui.text(this, "같은 센서는 1시간에 한 번, 하루 최대 300P까지 받을 수 있어요.",
-                12, Palette.MUTED, false), 6));
+        capNote = Ui.text(this, capNote(300), 12, Palette.MUTED, false);
+        card.addView(Ui.top(this, capNote, 6));
 
         card.addView(Ui.top(this, Ui.sectionTitle(this, "쿠폰 교환"), 24));
         rewards = Ui.column(this);
@@ -105,7 +106,11 @@ public final class PointsActivity extends Activity {
         }, result -> {
             Ui.status(status, notice);
             render(result[0], result[1], result[2]);
-        }, error -> Ui.status(status, ErrorText.forError(error)));
+        }, error -> {
+            if (!Session.restartIfUnauthorized(this, error)) {
+                Ui.status(status, ErrorText.forError(error));
+            }
+        });
     }
 
     private void render(JSONObject me, JSONObject points, JSONObject catalog) {
@@ -115,6 +120,7 @@ public final class PointsActivity extends Activity {
         int cap = me.optInt("daily_cap", 300);
         today.setText(earned + " / " + Format.points(cap));
         todayBar.setFraction(cap <= 0 ? 0 : earned / (float) cap);
+        capNote.setText(capNote(cap));
 
         rewards.removeAllViews();
         JSONArray items = Json.array(catalog, "rewards");
@@ -223,6 +229,9 @@ public final class PointsActivity extends Activity {
                     .show();
             load(null);
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             redeeming = false;
             if (ErrorText.keepForRetry(error)) {
                 Ui.status(status, ErrorText.forError(error) + " 다시 누르면 같은 교환 요청으로 보내요.");
@@ -230,6 +239,10 @@ public final class PointsActivity extends Activity {
                 load(ErrorText.forError(error)); // balance or stock changed: refresh but keep the reason
             }
         });
+    }
+
+    static String capNote(int dailyCap) {
+        return "같은 센서는 1시간에 한 번, 하루 최대 " + Format.points(dailyCap) + "까지 받을 수 있어요.";
     }
 
     private static String reasonLabel(String reason) {

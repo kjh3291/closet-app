@@ -68,9 +68,9 @@ public final class CollectResultActivity extends Activity {
     }
 
     /** points_reason → why the collection earned 0P. */
-    static String zeroPointReason(String reason) {
+    static String zeroPointReason(String reason, int dailyCap) {
         if ("SAME_SENSOR_WITHIN_HOUR".equals(reason)) return "같은 센서는 1시간 뒤에 다시 포인트를 받아요";
-        if ("DAILY_CAP".equals(reason)) return "오늘 받을 수 있는 300P를 다 채웠어요";
+        if ("DAILY_CAP".equals(reason)) return "오늘 받을 수 있는 " + Format.points(dailyCap) + "를 다 채웠어요";
         return "이번 수집은 포인트가 적립되지 않았어요";
     }
 
@@ -159,7 +159,7 @@ public final class CollectResultActivity extends Activity {
         LinearLayout pointTexts = Ui.column(this);
         pointTexts.addView(Ui.text(this, "적립 포인트", 12, Palette.MUTED, false));
         pointTexts.addView(Ui.text(this, earned > 0 ? "수집 보상을 받았어요"
-                : zeroPointReason(Json.str(response, "points_reason")), 14, Palette.INK, true));
+                : zeroPointReason(Json.str(response, "points_reason"), response.optInt("daily_cap", 300)), 14, Palette.INK, true));
         pointsRow.addView(pointTexts, Ui.weighted(1));
         TextView pointValue = Ui.text(this, Format.signedPoints(earned), 28, earned > 0 ? Palette.RED : Palette.MUTED,
                 true);

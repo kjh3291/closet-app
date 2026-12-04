@@ -50,7 +50,11 @@ public final class CouponsActivity extends Activity {
         super.onResume();
         String token = Session.token(this);
         Async.run(this, () -> Session.api().listCoupons(token), this::render,
-                error -> Ui.status(status, ErrorText.forError(error)));
+                error -> {
+                    if (!Session.restartIfUnauthorized(this, error)) {
+                        Ui.status(status, ErrorText.forError(error));
+                    }
+                });
     }
 
     /** EXPIRED from the server, or an ISSUED coupon whose expiry already passed before the daily job ran. */

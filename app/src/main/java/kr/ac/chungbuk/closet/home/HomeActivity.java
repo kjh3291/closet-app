@@ -298,6 +298,9 @@ public final class HomeActivity extends Activity {
             Ui.status(status, null);
             render();
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             if (current != generation) {
                 return;
             }
@@ -457,6 +460,9 @@ public final class HomeActivity extends Activity {
                     Toast.LENGTH_SHORT).show();
             load(token);
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             sending = false;
             if ("FEEDBACK_ALREADY_DONE".equals(ErrorText.code(error))) {
                 try {

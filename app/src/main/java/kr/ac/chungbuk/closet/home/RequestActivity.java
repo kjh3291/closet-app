@@ -138,7 +138,12 @@ public final class RequestActivity extends Activity {
         Async.run(this, () -> api.listRequests(token), result -> {
             requests = result;
             render();
-        }, error -> Ui.status(status, ErrorText.forError(error)));
+        }, error -> {
+            if (!Session.restartIfUnauthorized(this, error)) {
+                status.setTextColor(Palette.DARK_RED); // a previous success left it green
+                Ui.status(status, ErrorText.forError(error));
+            }
+        });
     }
 
     private JSONObject quotaFor(String type) {
@@ -250,6 +255,9 @@ public final class RequestActivity extends Activity {
                     : "요청을 보냈어요. 운영자가 확인한 뒤 반영돼요.");
             load();
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             sending = false;
             status.setTextColor(Palette.DARK_RED);
             String code = ErrorText.code(error);

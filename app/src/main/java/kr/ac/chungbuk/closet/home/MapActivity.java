@@ -85,7 +85,11 @@ public final class MapActivity extends Activity {
         location = DeviceLocation.lastKnown(this);
         String token = Session.token(this);
         Async.run(this, () -> Session.api().getMap(token), this::render,
-                error -> Ui.status(status, ErrorText.forError(error)));
+                error -> {
+                    if (!Session.restartIfUnauthorized(this, error)) {
+                        Ui.status(status, ErrorText.forError(error));
+                    }
+                });
     }
 
     private View legendItem(String text, int color) {

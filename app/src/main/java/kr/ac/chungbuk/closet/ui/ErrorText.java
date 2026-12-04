@@ -58,6 +58,11 @@ public final class ErrorText {
         return NETWORK;
     }
 
+    /** True for 401: the stored token is not valid on this server any more. */
+    public static boolean isUnauthorized(Exception e) {
+        return e instanceof ClosetApi.ApiFailure && ((ClosetApi.ApiFailure) e).status == 401;
+    }
+
     /** True when the same request should be sent again with the same request_id. */
     public static boolean keepForRetry(Exception e) {
         if (!(e instanceof ClosetApi.ApiFailure)) {
