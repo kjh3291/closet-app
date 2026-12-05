@@ -33,7 +33,7 @@ import org.json.JSONObject;
 
 import java.time.Instant;
 
-/** U9 맞춤 요청: 추위·더위 선택, 안내 문구와 이번 주 남은 횟수, 한 줄 설명, 보내기, 내 요청 목록 (A14, A15). */
+/** U9 맞춤 요청: 추위·더위 선택, 안내 문구(횟수를 다 썼을 때만 이유 안내), 한 줄 설명, 보내기, 내 요청 목록 (A14, A15). */
 public final class RequestActivity extends Activity {
     private static final String[] TYPES = {"COLD_SENSITIVE", "HOT_SENSITIVE"};
     private static final String[] TYPE_LABELS = {"추위를 많이 타요", "더위를 많이 타요"};
@@ -226,15 +226,9 @@ public final class RequestActivity extends Activity {
         guide.setText(text == null || text.isEmpty() ? "운영자가 정한 기준에 따라 체감 기온 보정을 반영해요." : text);
         boolean enabled = rule.optBoolean("enabled");
         int remaining = rule.optInt("remaining_this_week");
-        int limit = rule.optInt("weekly_limit");
-        if (!enabled) {
-            quota.setText(ErrorText.forCode("REQUEST_DISABLED"));
-        } else if (remaining <= 0) {
-            quota.setText("이번 주 남은 횟수 0 / " + limit + "회 · 다음 주 월요일에 다시 보낼 수 있어요");
-        } else {
-            quota.setText("이번 주 남은 횟수 " + remaining + " / " + limit + "회");
-        }
-        quota.setVisibility(View.VISIBLE);
+        String notice = quotaNotice(enabled, remaining);
+        quota.setText(notice == null ? "" : notice);
+        quota.setVisibility(notice == null ? View.GONE : View.VISIBLE);
         Ui.enable(send, enabled && remaining > 0 && !sending);
     }
 
@@ -289,6 +283,20 @@ public final class RequestActivity extends Activity {
                 renderType();
             }
         });
+    }
+
+    /**
+     * 남은 횟수 숫자는 보여 주지 않는다(숫자가 보이면 횟수를 채우듯 보내게 된다). 받지 않는 요청이거나
+     * 이번 주 횟수를 다 썼을 때만 이유를 안내하고, 보낼 수 있으면 null.
+     */
+    static String quotaNotice(boolean enabled, int remainingThisWeek) {
+        if (!enabled) {
+            return ErrorText.forCode("REQUEST_DISABLED");
+        }
+        if (remainingThisWeek <= 0) {
+            return ErrorText.forCode("REQUEST_LIMIT_EXCEEDED");
+        }
+        return null;
     }
 
     private static String typeLabel(String type) {

@@ -23,7 +23,8 @@ public class ErrorTextTest {
         assertEquals("오늘은 이미 피드백을 보냈어요", ErrorText.forCode("FEEDBACK_ALREADY_DONE"));
         assertEquals("포인트가 부족해요", ErrorText.forCode("INSUFFICIENT_POINTS"));
         assertEquals("지금은 교환할 수 없는 품목이에요", ErrorText.forCode("OUT_OF_STOCK"));
-        assertEquals("이번 주 요청 횟수를 다 썼어요", ErrorText.forCode("REQUEST_LIMIT_EXCEEDED"));
+        assertEquals("자주 바꾸면 추천이 오히려 정확해지지 않아요. 이번 주는 여기까지 반영했어요, 다음 주 월요일에 다시 알려 주세요",
+                ErrorText.forCode("REQUEST_LIMIT_EXCEEDED"));
         assertEquals("지금은 받지 않는 요청이에요", ErrorText.forCode("REQUEST_DISABLED"));
         assertEquals("권한이 없습니다", ErrorText.forCode("FORBIDDEN"));
         assertEquals("찾을 수 없습니다", ErrorText.forCode("NOT_FOUND"));

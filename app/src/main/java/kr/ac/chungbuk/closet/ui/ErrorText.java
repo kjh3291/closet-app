@@ -32,7 +32,7 @@ public final class ErrorText {
             case "FEEDBACK_ALREADY_DONE": return "오늘은 이미 피드백을 보냈어요";
             case "INSUFFICIENT_POINTS": return "포인트가 부족해요";
             case "OUT_OF_STOCK": return "지금은 교환할 수 없는 품목이에요";
-            case "REQUEST_LIMIT_EXCEEDED": return "이번 주 요청 횟수를 다 썼어요";
+            case "REQUEST_LIMIT_EXCEEDED": return "자주 바꾸면 추천이 오히려 정확해지지 않아요. 이번 주는 여기까지 반영했어요, 다음 주 월요일에 다시 알려 주세요";
             case "REQUEST_DISABLED": return "지금은 받지 않는 요청이에요";
             case "REQUEST_ALREADY_REVIEWED": return "이미 처리된 요청입니다";
             case "SENSOR_READ_FAIL": return "센서 값을 읽지 못했어요. 다시 시도해 주세요";
