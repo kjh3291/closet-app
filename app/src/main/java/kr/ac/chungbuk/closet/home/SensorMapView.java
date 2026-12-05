@@ -7,9 +7,12 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.view.ViewConfiguration;
 
 import kr.ac.chungbuk.closet.ui.Format;
+import kr.ac.chungbuk.closet.ui.Icons;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.Ui;
 
@@ -21,6 +24,10 @@ import java.util.List;
  * colored by A5 state: FRESH, STALE, NO_DATA. Tap a marker to select it. Behind them, in pale colors, the
  * campus buildings and roads from {@link CampusMap} use the same projection, and the user's location shows
  * the {@link NearbySensors#RADIUS_M} collection range.
+ *
+ * <p>The map opens fitted to the sensors. Pinch or the +/− buttons zoom, a drag pans (once zoomed, or
+ * sideways at the start so the page still scrolls), the location button centers on the user, and a
+ * double tap or zooming all the way out returns to the fitted view.
  */
 public final class SensorMapView extends View {
     public static final class Sensor {
@@ -71,6 +78,41 @@ public final class SensorMapView extends View {
     private double centerLng;
     private double xPerDegree;
     private double yPerDegree;
+    /** Pixels per meter of the fitted view, before the user's zoom. */
+    private double fittedPixelsPerMeter = 1;
+
+    private static final float MAX_ZOOM = 6f;
+    private static final float ZOOM_STEP = 1.6f;
+    /** Zoom on top of the fitted view (1 = fitted) and the center the user moved to (null = fitted center). */
+    private float zoom = 1f;
+    private Double focusLat;
+    private Double focusLng;
+    private final ScaleGestureDetector scaler;
+    private final int touchSlop;
+    private float downX;
+    private float downY;
+    private float lastX;
+    private float lastY;
+    private boolean dragging;
+    private boolean pinched;
+    private boolean resyncDrag;
+    private long lastTapAt;
+    private float lastTapX;
+    private float lastTapY;
+    private final RectF zoomInBox = new RectF();
+    private final RectF zoomOutBox = new RectF();
+    private final RectF locateBox = new RectF();
+    private final Paint button = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint buttonEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Icons plusIcon;
+    private final Icons minusIcon;
+    private final Icons minusIdleIcon;
+    private final Icons locateIcon;
+    /** Where the map may be panned: the campus data, or the sensors when it is missing. */
+    private double boundSouth = -90;
+    private double boundNorth = 90;
+    private double boundWest = -180;
+    private double boundEast = 180;
 
     private final CampusMap campus;
     private final Path[] campusPaths = new Path[CampusMap.BUILDING + 1];
@@ -159,7 +201,46 @@ public final class SensorMapView extends View {
         creditHalo.set(campusHalo);
         creditHalo.setTextSize(credit.getTextSize());
         creditHalo.setTextAlign(Paint.Align.RIGHT);
+        button.setColor(0xF7FFFFFF);
+        buttonEdge.setStyle(Paint.Style.STROKE);
+        buttonEdge.setStrokeWidth(Math.max(1, Ui.dp(context, 1)));
+        buttonEdge.setColor(Palette.LINE);
+        plusIcon = Icons.of(context, Icons.Type.PLUS, Palette.INK, 18);
+        minusIcon = Icons.of(context, Icons.Type.MINUS, Palette.INK, 18);
+        minusIdleIcon = Icons.of(context, Icons.Type.MINUS, 0xFFC9C4BB, 18);
+        locateIcon = Icons.of(context, Icons.Type.PIN, 0xFF1F6FA8, 18);
+        if (campus != null) {
+            setBoundsFromCampus();
+        }
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        scaler = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
+                pinched = true;
+                getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+
+            @Override public boolean onScale(ScaleGestureDetector detector) {
+                zoomAround(detector.getFocusX(), detector.getFocusY(), zoom * detector.getScaleFactor());
+                return true;
+            }
+        });
         setContentDescription("센서 지도");
+    }
+
+    private void setBoundsFromCampus() {
+        boundSouth = 90;
+        boundNorth = -90;
+        boundWest = 180;
+        boundEast = -180;
+        for (CampusMap.Shape shape : campus.shapes) {
+            for (int i = 0; i < shape.points.length; i += 2) {
+                boundSouth = Math.min(boundSouth, shape.points[i]);
+                boundNorth = Math.max(boundNorth, shape.points[i]);
+                boundWest = Math.min(boundWest, shape.points[i + 1]);
+                boundEast = Math.max(boundEast, shape.points[i + 1]);
+            }
+        }
     }
 
     private static boolean isRoad(int kind) {
@@ -192,6 +273,94 @@ public final class SensorMapView extends View {
 
     public void select(Sensor sensor) {
         selected = sensor;
+        // Picked from the list while zoomed in: bring it into view.
+        if (sensor != null && xPerDegree != 0) {
+            float sx = x(sensor.lng);
+            float sy = y(sensor.lat);
+            if (sx < 0 || sx > getWidth() || sy < 0 || sy > getHeight()) {
+                focusLat = sensor.lat;
+                focusLng = sensor.lng;
+                clampFocus();
+                project();
+            }
+        }
+        invalidate();
+    }
+
+    /** True once the user zoomed or moved the map away from the fitted view. */
+    private boolean moved() {
+        return zoom > 1f || focusLat != null;
+    }
+
+    private void resetView() {
+        zoom = 1f;
+        focusLat = null;
+        focusLng = null;
+        project();
+        invalidate();
+    }
+
+    /** Zooms to the given level, keeping the place under (fx, fy) where it is. */
+    private void zoomAround(float fx, float fy, float target) {
+        if (xPerDegree == 0) {
+            return;
+        }
+        float next = Math.max(1f, Math.min(MAX_ZOOM, target));
+        if (next == zoom) {
+            return;
+        }
+        double lng = centerLng + (fx - getWidth() / 2.0) / xPerDegree;
+        double lat = centerLat - (fy - getHeight() / 2.0) / yPerDegree;
+        double ratio = next / zoom;
+        zoom = next;
+        if (zoom <= 1f && focusLat == null) {
+            project();
+        } else {
+            focusLng = lng - (fx - getWidth() / 2.0) / (xPerDegree * ratio);
+            focusLat = lat + (fy - getHeight() / 2.0) / (yPerDegree * ratio);
+            clampFocus();
+            project();
+        }
+        invalidate();
+    }
+
+    private void panBy(float dx, float dy) {
+        if (xPerDegree == 0) {
+            return;
+        }
+        focusLng = centerLng - dx / xPerDegree;
+        focusLat = centerLat + dy / yPerDegree;
+        clampFocus();
+        project();
+        invalidate();
+    }
+
+    private void clampFocus() {
+        if (focusLat == null || focusLng == null) {
+            return;
+        }
+        focusLat = Math.max(boundSouth, Math.min(boundNorth, focusLat));
+        focusLng = Math.max(boundWest, Math.min(boundEast, focusLng));
+    }
+
+    /** The location button shows only when the user is somewhere the map can be moved to. */
+    private boolean canLocate() {
+        return userLat != null && userLng != null && userLat >= boundSouth && userLat <= boundNorth
+                && userLng >= boundWest && userLng <= boundEast;
+    }
+
+    /** Centers on the user, close enough that the collection circle fills most of the map. */
+    private void locate() {
+        if (!canLocate()) {
+            return;
+        }
+        float pad = Ui.dp(getContext(), 36);
+        double span = NearbySensors.RADIUS_M * 2.6;
+        double wanted = Math.min((getWidth() - 2 * pad) / span, (getHeight() - 2 * pad) / span);
+        zoom = Math.max(1f, Math.min(MAX_ZOOM, (float) (wanted / fittedPixelsPerMeter)));
+        focusLat = userLat;
+        focusLng = userLng;
+        project();
         invalidate();
     }
 
@@ -200,6 +369,12 @@ public final class SensorMapView extends View {
         float radius = Ui.dp(getContext(), 16);
         frame.reset();
         frame.addRoundRect(new RectF(0, 0, w, h), radius, radius, Path.Direction.CW);
+        float size = Ui.dp(getContext(), 36);
+        float margin = Ui.dp(getContext(), 10);
+        float gap = Ui.dp(getContext(), 6);
+        zoomInBox.set(w - margin - size, margin, w - margin, margin + size);
+        zoomOutBox.set(zoomInBox.left, zoomInBox.bottom + gap, zoomInBox.right, zoomInBox.bottom + gap + size);
+        locateBox.set(zoomInBox.left, zoomOutBox.bottom + gap, zoomInBox.right, zoomOutBox.bottom + gap + size);
         project();
     }
 
@@ -249,6 +424,18 @@ public final class SensorMapView extends View {
         double spanY = Math.max(MIN_SPAN_M, (maxLat - minLat) * METERS_PER_DEGREE_LAT);
         float pad = Ui.dp(getContext(), 36);
         double pixelsPerMeter = Math.min((width - 2 * pad) / spanX, (height - 2 * pad) / spanY);
+        fittedPixelsPerMeter = pixelsPerMeter;
+        if (campus == null) {
+            boundSouth = minLat;
+            boundNorth = maxLat;
+            boundWest = minLng;
+            boundEast = maxLng;
+        }
+        if (focusLat != null && focusLng != null) {
+            centerLat = focusLat;
+            centerLng = focusLng;
+        }
+        pixelsPerMeter *= zoom;
         metersPerPixel = 1 / pixelsPerMeter;
         xPerDegree = METERS_PER_DEGREE_LNG * cos * pixelsPerMeter;
         yPerDegree = METERS_PER_DEGREE_LAT * pixelsPerMeter;
@@ -398,8 +585,30 @@ public final class SensorMapView extends View {
         if (selectedIndex >= 0) {
             drawName(canvas, selectedIndex, dot); // last, so no tag covers it
         }
+        drawButtons(canvas);
         canvas.restore();
         canvas.drawPath(frame, border);
+    }
+
+    private void drawButtons(Canvas canvas) {
+        if (sensors.isEmpty()) {
+            return;
+        }
+        drawButton(canvas, zoomInBox, plusIcon);
+        drawButton(canvas, zoomOutBox, moved() ? minusIcon : minusIdleIcon);
+        if (canLocate()) {
+            drawButton(canvas, locateBox, locateIcon);
+        }
+    }
+
+    private void drawButton(Canvas canvas, RectF box, Icons icon) {
+        float radius = box.width() / 2;
+        canvas.drawCircle(box.centerX(), box.centerY(), radius, button);
+        canvas.drawCircle(box.centerX(), box.centerY(), radius, buttonEdge);
+        canvas.save();
+        canvas.translate(box.centerX() - icon.getIntrinsicWidth() / 2f, box.centerY() - icon.getIntrinsicHeight() / 2f);
+        icon.draw(canvas);
+        canvas.restore();
     }
 
     private void drawCampus(Canvas canvas) {
@@ -415,6 +624,7 @@ public final class SensorMapView extends View {
         labelBoxes.clear();
         float half = Ui.dp(getContext(), 7);
         float gap = Ui.dp(getContext(), 4);
+        labelBoxes.add(new RectF(zoomInBox.left, zoomInBox.top, zoomInBox.right, locateBox.bottom)); // buttons
         float sensorHalf = Ui.dp(getContext(), 56);
         float dot = Ui.dp(getContext(), 6);
         for (int i = 0; i < Math.min(sensors.size(), xs.length); i++) {
@@ -489,29 +699,107 @@ public final class SensorMapView extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_DOWN) {
-            return true;
-        }
-        if (event.getAction() == MotionEvent.ACTION_UP) {
-            float best = Ui.dp(getContext(), 32);
-            Sensor hit = null;
-            for (int i = 0; i < sensors.size() && i < xs.length; i++) {
-                float distance = (float) Math.hypot(event.getX() - xs[i], event.getY() - ys[i]);
-                if (distance < best) {
-                    best = distance;
-                    hit = sensors.get(i);
+        scaler.onTouchEvent(event);
+        float x = event.getX();
+        float y = event.getY();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = lastX = x;
+                downY = lastY = y;
+                dragging = false;
+                pinched = false;
+                resyncDrag = false;
+                // Zoomed in, every drag moves the map; otherwise an up-down drag still scrolls the page.
+                if (moved()) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
                 }
-            }
-            if (hit != null) {
-                select(hit);
-                if (listener != null) {
-                    listener.onSelect(hit);
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                resyncDrag = true; // the remaining finger continues the drag from where it is
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (scaler.isInProgress() || event.getPointerCount() > 1) {
+                    return true;
                 }
-            }
-            performClick();
-            return true;
+                if (resyncDrag) {
+                    resyncDrag = false;
+                    lastX = x;
+                    lastY = y;
+                    return true;
+                }
+                if (!dragging && Math.hypot(x - downX, y - downY) > touchSlop) {
+                    dragging = true;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                if (dragging) {
+                    panBy(x - lastX, y - lastY);
+                }
+                lastX = x;
+                lastY = y;
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (!dragging && !pinched) {
+                    tap(x, y, event.getEventTime());
+                }
+                performClick();
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                return true;
+            default:
+                return super.onTouchEvent(event);
         }
-        return super.onTouchEvent(event);
+    }
+
+    private void tap(float x, float y, long time) {
+        float buttonSlop = Ui.dp(getContext(), 6);
+        if (!sensors.isEmpty() && grown(zoomInBox, buttonSlop).contains(x, y)) {
+            zoomAround(getWidth() / 2f, getHeight() / 2f, zoom * ZOOM_STEP);
+            return;
+        }
+        if (!sensors.isEmpty() && grown(zoomOutBox, buttonSlop).contains(x, y)) {
+            if (zoom / ZOOM_STEP <= 1f) {
+                resetView();
+            } else {
+                zoomAround(getWidth() / 2f, getHeight() / 2f, zoom / ZOOM_STEP);
+            }
+            return;
+        }
+        if (canLocate() && grown(locateBox, buttonSlop).contains(x, y)) {
+            locate();
+            return;
+        }
+        boolean doubleTap = time - lastTapAt < ViewConfiguration.getDoubleTapTimeout()
+                && Math.hypot(x - lastTapX, y - lastTapY) < Ui.dp(getContext(), 40);
+        lastTapAt = time;
+        lastTapX = x;
+        lastTapY = y;
+        if (doubleTap && moved()) {
+            lastTapAt = 0;
+            resetView();
+            return;
+        }
+        float best = Ui.dp(getContext(), 32);
+        Sensor hit = null;
+        for (int i = 0; i < sensors.size() && i < xs.length; i++) {
+            float distance = (float) Math.hypot(x - xs[i], y - ys[i]);
+            if (distance < best) {
+                best = distance;
+                hit = sensors.get(i);
+            }
+        }
+        if (hit != null) {
+            select(hit);
+            if (listener != null) {
+                listener.onSelect(hit);
+            }
+        }
+    }
+
+    private static RectF grown(RectF box, float by) {
+        return new RectF(box.left - by, box.top - by, box.right + by, box.bottom + by);
     }
 
     @Override public boolean performClick() {
