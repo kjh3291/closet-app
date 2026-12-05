@@ -20,4 +20,14 @@ public class CollectResultTextTest {
         assertEquals("?", CollectResultActivity.labMessage("UNKNOWN", 0, "?"));
         assertEquals("?", CollectResultActivity.labMessage(null, 0, "?"));
     }
+
+    @Test public void wordsSignalAndAir() {
+        assertEquals("강함", CollectResultActivity.signalLabel(-60));
+        assertEquals("보통", CollectResultActivity.signalLabel(-70));
+        assertEquals("약함", CollectResultActivity.signalLabel(-79));
+        assertEquals("좋음", CollectResultActivity.airLabel(612));
+        assertEquals("보통", CollectResultActivity.airLabel(1000));
+        assertEquals("환기 필요", CollectResultActivity.airLabel(1400));
+        assertEquals("나쁨", CollectResultActivity.airLabel(2500));
+    }
 }

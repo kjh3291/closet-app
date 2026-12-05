@@ -74,19 +74,23 @@ public final class SensorMapView extends View {
     private final Paint halo = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint user = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scale = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path frame = new Path();
 
     public SensorMapView(Context context) {
         super(context);
-        background.setColor(0xFFEEF2EC);
-        grid.setColor(0xFFDDE3DA);
+        background.setColor(0xFFF3F1EC);
+        grid.setColor(0xFFE6E2DA);
         grid.setStrokeWidth(Ui.dp(context, 1));
+        border.setStyle(Paint.Style.STROKE);
+        border.setStrokeWidth(Math.max(1, Ui.dp(context, 1)));
+        border.setColor(Palette.LINE);
         outline.setStyle(Paint.Style.STROKE);
         outline.setStrokeWidth(Ui.dp(context, 2));
         outline.setColor(Palette.WHITE);
         markerText.setColor(Palette.WHITE);
-        markerText.setTextSize(Ui.dp(context, 12));
-        markerText.setTypeface(Typeface.DEFAULT_BOLD);
+        markerText.setTypeface(Ui.numeric());
+        markerText.setTextSize(Ui.dp(context, 13));
         markerText.setTextAlign(Paint.Align.CENTER);
         label.setColor(Palette.INK);
         label.setTextSize(Ui.dp(context, 11));
@@ -275,6 +279,7 @@ public final class SensorMapView extends View {
             drawName(canvas, selectedIndex, dot); // last, so no tag covers it
         }
         canvas.restore();
+        canvas.drawPath(frame, border);
     }
 
     private void drawName(Canvas canvas, int i, float dot) {

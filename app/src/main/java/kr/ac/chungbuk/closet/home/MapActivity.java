@@ -1,12 +1,19 @@
 package kr.ac.chungbuk.closet.home;
 
+import android.Manifest;
+import android.animation.LayoutTransition;
 import android.app.Activity;
+import android.graphics.Rect;
 import android.location.Location;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import kr.ac.chungbuk.closet.MainActivity;
+import kr.ac.chungbuk.closet.collect.CollectionUpload;
 
 import kr.ac.chungbuk.closet.ui.Async;
 import kr.ac.chungbuk.closet.ui.BottomTabs;
@@ -28,61 +35,134 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** U3 센서 지도: 센서 위치·기온, 상태별 색, 동기화 지연 배너 (A5). */
+/**
+ * U3 센서 지도: 센서 위치·기온, 상태별 색, 동기화 지연 배너 (A5). 현재 위치에서
+ * {@link NearbySensors#RADIUS_M} 안의 센서에는 "수집 가능한 센서" 표시를 붙이고, 그 센서를 누르면
+ * 목록에서 바로 아래에 U4 수집 버튼을 끼워 넣는다 (홈에 있던 수집 진입점).
+ */
 public final class MapActivity extends Activity {
+    private static final int LOCATION_REQUEST = 31;
+
     private TextView subtitle;
     private TextView banner;
     private TextView status;
     private SensorMapView mapView;
     private TextView detail;
+    private TextView detailMeta;
+    private TextView detailTemp;
     private LinearLayout list;
+    private TextView collectHint;
+    private TextView retry;
+    private Button collect;
     private Location location;
+    private final LocationLookupGate locationLookup = new LocationLookupGate();
+    private boolean locationFailed;
+    private JSONObject lastMap;
+    private String selectedId;
+    private final List<String> collectable = new ArrayList<>();
+    private final java.util.Map<String, View> rows = new java.util.HashMap<>();
+    /** Refreshes the "n분 후 적립" wording while the button is shown. */
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            updateCollectLabel();
+            collect.postDelayed(this, 30_000);
+        }
+    };
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         ScreenFrame frame = ScreenFrame.install(this, BottomTabs.Tab.MAP, 150, false);
         LinearLayout hero = Ui.column(this);
-        hero.addView(Ui.heroText(this, "센서 지도", 22, true));
-        subtitle = Ui.heroText(this, "센서 상태를 불러오는 중…", 13, false);
+        hero.addView(Ui.heroTitle(this, "센서 지도"));
+        subtitle = Ui.heroSub(this, "센서 상태를 불러오는 중…");
         hero.addView(Ui.top(this, subtitle, 6));
         frame.heroContent.addView(hero);
 
         LinearLayout card = frame.card;
-        banner = Ui.text(this, "", 13, Palette.WARN_TEXT, false);
-        banner.setBackground(Ui.round(Palette.WARN_BG, Ui.dp(this, 10)));
-        banner.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        banner.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.ALERT, Palette.WARN_TEXT, 16), null, null, null);
-        banner.setCompoundDrawablePadding(Ui.dp(this, 8));
-        banner.setVisibility(View.GONE);
+        banner = Ui.statusView(this);
+        Ui.tone(banner, Ui.Tone.WARN);
         card.addView(banner);
-        status = Ui.text(this, "", 13, Palette.DARK_RED, false);
-        Ui.status(status, null);
-        card.addView(Ui.top(this, status, 4));
+        ((LinearLayout.LayoutParams) banner.getLayoutParams()).bottomMargin = Ui.dp(this, 12);
+        status = Ui.statusView(this);
+        card.addView(status);
+        ((LinearLayout.LayoutParams) status.getLayoutParams()).bottomMargin = Ui.dp(this, 12);
 
         LinearLayout legend = Ui.row(this);
         legend.addView(legendItem("최신 (1시간 이내)", Palette.FRESH));
         legend.addView(legendItem("오래됨", Palette.STALE));
         legend.addView(legendItem("값 없음", Palette.NO_DATA));
-        card.addView(Ui.top(this, legend, 8));
+        card.addView(legend);
 
         mapView = new SensorMapView(this);
-        mapView.setOnSelect(this::showDetail);
-        card.addView(mapView, Ui.lp(Ui.MATCH, Ui.dp(this, 340)));
-        Ui.top(this, mapView, 10);
+        mapView.setOnSelect(this::select);
+        card.addView(mapView, Ui.lp(Ui.MATCH, Ui.dp(this, 240)));
+        Ui.top(this, mapView, 12);
 
-        detail = Ui.text(this, "마커를 누르면 센서 정보를 볼 수 있어요.", 13, Palette.MUTED, false);
-        detail.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, 12)));
-        detail.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        card.addView(Ui.top(this, detail, 10));
+        // Detail of the tapped sensor: name and state on the left, its reading on the right.
+        LinearLayout detailBox = Ui.row(this);
+        detailBox.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, Ui.R_BLOCK)));
+        detailBox.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
+        detailBox.setMinimumHeight(Ui.dp(this, 64));
+        detailBox.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout detailTexts = Ui.column(this);
+        detail = Ui.text(this, "마커를 누르면 센서 정보를 볼 수 있어요.", 14, Palette.MUTED, false);
+        detail.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.PIN, Palette.MUTED, 16), null, null, null);
+        detail.setCompoundDrawablePadding(Ui.dp(this, 8));
+        detail.setGravity(Gravity.CENTER_VERTICAL);
+        detailTexts.addView(detail);
+        detailMeta = Ui.caption(this, "");
+        detailMeta.setVisibility(View.GONE);
+        detailTexts.addView(Ui.top(this, detailMeta, 2));
+        detailBox.addView(detailTexts, Ui.weighted(1));
+        detailTemp = Ui.reading(this, "", 28, Palette.INK);
+        detailTemp.setVisibility(View.GONE);
+        LinearLayout.LayoutParams tempParams = Ui.lp(Ui.WRAP, Ui.WRAP);
+        tempParams.setMarginStart(Ui.dp(this, 12));
+        detailBox.addView(detailTemp, tempParams);
+        card.addView(Ui.top(this, detailBox, 12));
 
-        card.addView(Ui.top(this, Ui.sectionTitle(this, "센서 목록"), 18));
+        card.addView(Ui.top(this, Ui.sectionTitle(this, "센서 목록"), 24));
+
+        // An upload that failed earlier can be retried from here wherever the user is (U4 resends it).
+        retry = Ui.text(this, "보내지 못한 수집이 있어요 · 다시 보내기 ›", 14, Palette.RED, true);
+        retry.setGravity(Gravity.CENTER_VERTICAL);
+        retry.setMinHeight(Ui.dp(this, 48));
+        retry.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        retry.setBackground(Ui.pressable(Ui.round(Palette.RED_TINT, Ui.dp(this, 12))));
+        retry.setOnClickListener(view -> openCollect());
+        retry.setVisibility(View.GONE);
+        card.addView(Ui.top(this, retry, 8));
+
+        // Why a sensor is (not) marked collectable: permission, location service, distance.
+        collectHint = Ui.text(this, "", 13, Palette.MUTED, false);
+        collectHint.setGravity(Gravity.CENTER_VERTICAL);
+        collectHint.setMinHeight(Ui.dp(this, 48));
+        collectHint.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.PIN, Palette.MUTED, 16), null, null, null);
+        collectHint.setCompoundDrawablePadding(Ui.dp(this, 8));
+        collectHint.setVisibility(View.GONE);
+        card.addView(Ui.top(this, collectHint, 4));
+
         list = Ui.column(this);
-        card.addView(Ui.top(this, list, 6));
+        // Inserting the collect button under a row slides the rows below it down instead of jumping.
+        LayoutTransition slide = new LayoutTransition();
+        slide.setDuration(220);
+        list.setLayoutTransition(slide);
+        card.addView(Ui.top(this, list, 0));
+
+        collect = Ui.primary(this, "근처 센서에서 수집하기 · +100P");
+        collect.setOnClickListener(view -> openCollect());
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        collect.removeCallbacks(tick);
     }
 
     @Override protected void onResume() {
         super.onResume();
         location = DeviceLocation.lastKnown(this);
+        collect.removeCallbacks(tick);
+        collect.post(tick);
         String token = Session.token(this);
         Async.run(this, () -> Session.api().getMap(token), this::render,
                 error -> {
@@ -90,20 +170,52 @@ public final class MapActivity extends Activity {
                         Ui.status(status, ErrorText.forError(error));
                     }
                 });
+        lookUpLocation();
+    }
+
+    /** One lookup at a time; a failed one leaves the gate open so onResume or "다시 찾기" can ask again. */
+    private void lookUpLocation() {
+        if (location == null && DeviceLocation.hasPrecisePermission(this) && locationLookup.tryStart()) {
+            locationFailed = false;
+            DeviceLocation.requestCurrent(this, found -> {
+                locationLookup.finish();
+                location = found;
+                locationFailed = found == null;
+                if (lastMap != null) {
+                    render(lastMap);
+                }
+            });
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == LOCATION_REQUEST) {
+            locationLookup.finish();
+            locationFailed = false;
+            onResume();
+        }
+    }
+
+    /** Starts the scan (or the pending resend) right away; U4 only shows progress and hands over to U5. */
+    private void openCollect() {
+        startActivity(MainActivity.intent(this, MainActivity.SCREEN_COLLECT)
+                .putExtra(MainActivity.EXTRA_START_COLLECT, true));
     }
 
     private View legendItem(String text, int color) {
-        TextView item = Ui.text(this, text, 11, Palette.MUTED, false);
+        TextView item = Ui.text(this, text, 12, Palette.MUTED, false);
         android.graphics.drawable.GradientDrawable dot = Ui.round(color, Ui.dp(this, 999));
         dot.setBounds(0, 0, Ui.dp(this, 10), Ui.dp(this, 10));
         item.setCompoundDrawablesRelative(dot, null, null, null);
-        item.setCompoundDrawablePadding(Ui.dp(this, 4));
+        item.setCompoundDrawablePadding(Ui.dp(this, 6));
         item.setGravity(Gravity.CENTER_VERTICAL);
-        item.setPadding(0, 0, Ui.dp(this, 12), 0);
+        item.setPadding(0, 0, Ui.dp(this, 14), 0);
         return item;
     }
 
     private void render(JSONObject map) {
+        lastMap = map;
         Ui.status(status, null);
         Instant synced = KoreanTime.parse(Json.str(map, "synced_at"));
         boolean delayed = map.optBoolean("delayed");
@@ -137,30 +249,163 @@ public final class MapActivity extends Activity {
         } else {
             sorted.sort(Comparator.comparing(s -> s.name));
         }
+        markCollectable(sorted);
+        LayoutTransition slide = list.getLayoutTransition();
+        list.setLayoutTransition(null); // no animation when the whole list is rebuilt
+        detachCollect();
         list.removeAllViews();
+        rows.clear();
         if (sorted.isEmpty()) {
-            list.addView(Ui.text(this, "등록된 센서가 없어요.", 13, Palette.MUTED, false));
+            list.addView(Ui.top(this, Ui.empty(this, Icons.Type.SIGNAL, "등록된 센서가 없어요."), 8));
         }
-        for (SensorMapView.Sensor sensor : sorted) {
+        for (int i = 0; i < sorted.size(); i++) {
+            SensorMapView.Sensor sensor = sorted.get(i);
             LinearLayout row = Ui.row(this);
-            row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
-            row.setBackground(Ui.pressable(Ui.round(Palette.WHITE, 0)));
+            row.setMinimumHeight(Ui.dp(this, 64));
+            row.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10));
+            row.setBackground(Ui.pressable(Ui.round(Palette.WHITE, Ui.dp(this, 12))));
+            // State dot inside a soft ring of the same color, so the state reads at a glance.
             View dot = new View(this);
-            dot.setBackground(Ui.round(SensorMapView.stateColor(sensor.state), Ui.dp(this, 999)));
-            row.addView(dot, Ui.lp(Ui.dp(this, 10), Ui.dp(this, 10)));
+            int color = SensorMapView.stateColor(sensor.state);
+            android.graphics.drawable.GradientDrawable ring = Ui.round(color, Ui.dp(this, 999));
+            ring.setStroke(Ui.dp(this, 4), (color & 0x00FFFFFF) | 0x33000000);
+            dot.setBackground(ring);
+            row.addView(dot, Ui.lp(Ui.dp(this, 18), Ui.dp(this, 18)));
             LinearLayout texts = Ui.column(this);
-            texts.setPadding(Ui.dp(this, 10), 0, 0, 0);
-            texts.addView(Ui.text(this, sensor.name, 14, Palette.INK, true));
-            texts.addView(Ui.text(this, secondary(sensor), 12, Palette.MUTED, false));
+            texts.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 8), 0);
+            LinearLayout nameLine = Ui.row(this);
+            TextView name = Ui.text(this, sensor.name, 15, Palette.INK, true);
+            name.setMaxLines(1);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            nameLine.setGravity(Gravity.CENTER_VERTICAL);
+            nameLine.addView(name, Ui.lp(Ui.WRAP, Ui.WRAP));
+            if (collectable.contains(sensor.id)) {
+                TextView badge = Ui.chip(this, "수집 가능한 센서", Palette.RED, Palette.RED_TINT);
+                badge.setTextSize(11);
+                badge.setPadding(Ui.dp(this, 8), Ui.dp(this, 3), Ui.dp(this, 8), Ui.dp(this, 3));
+                LinearLayout.LayoutParams badgeParams = Ui.lp(Ui.WRAP, Ui.WRAP);
+                badgeParams.setMarginStart(Ui.dp(this, 6));
+                nameLine.addView(badge, badgeParams);
+            }
+            texts.addView(nameLine);
+            texts.addView(Ui.caption(this, secondary(sensor)));
             row.addView(texts, Ui.weighted(1));
-            row.addView(Ui.text(this, sensor.temperatureC == null ? "—" : Format.temp(sensor.temperatureC),
-                    16, Palette.INK, true));
+            row.addView(Ui.reading(this, sensor.temperatureC == null ? "—" : Format.temp(sensor.temperatureC),
+                    19, sensor.temperatureC == null ? Palette.MUTED : Palette.INK));
             row.setOnClickListener(view -> {
                 mapView.select(sensor);
-                showDetail(sensor);
+                select(sensor);
             });
+            rows.put(sensor.id, row);
             list.addView(row);
-            list.addView(Ui.divider(this));
+            if (i < sorted.size() - 1) {
+                list.addView(Ui.insetDivider(this, 36));
+            }
+        }
+        list.setLayoutTransition(slide);
+        if (selectedId != null) {
+            for (SensorMapView.Sensor sensor : sorted) {
+                if (sensor.id.equals(selectedId)) {
+                    placeCollect(sensor, false);
+                }
+            }
+        }
+    }
+
+    /**
+     * Sensors within {@link NearbySensors#RADIUS_M} of the current location, and the hint that says why
+     * none are. On the Prism mock server the nearest sensor (or the first one without a location) counts
+     * as collectable, as the home collect button did, so U4 can be tried away from campus.
+     */
+    private void markCollectable(List<SensorMapView.Sensor> sorted) {
+        collectable.clear();
+        boolean pending = new CollectionUpload(Session.storage(this), Session.api()).hasPending();
+        retry.setVisibility(pending ? View.VISIBLE : View.GONE);
+        collectHint.setOnClickListener(null);
+        collectHint.setClickable(false);
+        String hint = null;
+        if (location != null) {
+            for (SensorMapView.Sensor sensor : sorted) {
+                if (NearbySensors.isNearby(NearbySensors.distanceM(
+                        location.getLatitude(), location.getLongitude(), sensor.lat, sensor.lng))) {
+                    collectable.add(sensor.id);
+                }
+            }
+        }
+        if (collectable.isEmpty() && Session.isMockServer() && !sorted.isEmpty()) {
+            collectable.add(sorted.get(0).id);
+        }
+        if (sorted.isEmpty()) {
+            hint = null;
+        } else if (!collectable.isEmpty()) {
+            hint = "수집 가능한 센서를 누르면 수집 버튼이 나와요";
+        } else if (!DeviceLocation.hasPrecisePermission(this)) {
+            hint = "정확한 위치를 허용하면 수집 가능한 센서를 표시해 드려요 ›";
+            collectHint.setOnClickListener(view -> requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION},
+                    LOCATION_REQUEST));
+        } else if (!DeviceLocation.servicesOn(this)) {
+            hint = "위치 서비스를 켜면 수집 가능한 센서를 찾을 수 있어요";
+        } else if (location == null) {
+            if (locationFailed) {
+                hint = "현재 위치를 확인하지 못했어요 · 다시 찾기 ›";
+                collectHint.setOnClickListener(view -> {
+                    lookUpLocation();
+                    if (lastMap != null) {
+                        render(lastMap); // shows "확인하는 중" while the new lookup runs
+                    }
+                });
+            } else {
+                hint = "현재 위치를 확인하는 중이에요";
+            }
+        } else {
+            hint = Math.round(NearbySensors.RADIUS_M) + "m 안에 수집 가능한 센서가 없어요";
+        }
+        collectHint.setText(hint == null ? "" : hint);
+        collectHint.setTextColor(collectHint.hasOnClickListeners() ? Palette.RED : Palette.MUTED);
+        collectHint.setVisibility(hint == null ? View.GONE : View.VISIBLE);
+    }
+
+    /** Marker or row tapped: show its detail and, for a collectable sensor, the collect button under its row. */
+    private void select(SensorMapView.Sensor sensor) {
+        showDetail(sensor);
+        selectedId = sensor.id;
+        placeCollect(sensor, true);
+    }
+
+    private void placeCollect(SensorMapView.Sensor sensor, boolean reveal) {
+        View row = rows.get(sensor.id);
+        if (row == null || !collectable.contains(sensor.id)) {
+            detachCollect();
+            return;
+        }
+        int at = list.indexOfChild(row) + 1;
+        if (collect.getParent() == list && list.indexOfChild(collect) == at) {
+            return;
+        }
+        detachCollect();
+        at = list.indexOfChild(row) + 1;
+        LinearLayout.LayoutParams params = Ui.lp(Ui.MATCH, Ui.dp(this, 52));
+        params.topMargin = Ui.dp(this, 4);
+        params.bottomMargin = Ui.dp(this, 12);
+        list.addView(collect, at, params);
+        updateCollectLabel();
+        if (reveal) {
+            // A marker tap may select a row below the fold; bring the button into view.
+            collect.postDelayed(() -> collect.requestRectangleOnScreen(
+                    new Rect(0, 0, collect.getWidth(), collect.getHeight() + Ui.dp(this, 16)), false), 240);
+        }
+    }
+
+    /** +100P, or how long until the selected sensor pays again after this phone's last paid collection. */
+    private void updateCollectLabel() {
+        long wait = PointCooldown.remainingMs(this, selectedId, System.currentTimeMillis());
+        collect.setText("근처 센서에서 수집하기 · " + (wait > 0 ? PointCooldown.waitLabel(wait) : "+100P"));
+    }
+
+    private void detachCollect() {
+        if (collect.getParent() == list) {
+            list.removeView(collect);
         }
     }
 
@@ -187,8 +432,16 @@ public final class MapActivity extends Activity {
 
     private void showDetail(SensorMapView.Sensor sensor) {
         detail.setTextColor(Palette.INK);
-        detail.setText(sensor.name + " (" + sensor.id + ")\n"
-                + (sensor.temperatureC == null ? "기온 값 없음" : "기온 " + Format.temp(sensor.temperatureC))
+        detail.setTextSize(16);
+        detail.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        detail.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.PIN,
+                SensorMapView.stateColor(sensor.state), 16), null, null, null);
+        detail.setText(sensor.name + " (" + sensor.id + ")");
+        detailMeta.setText((sensor.temperatureC == null ? "기온 값 없음" : "기온 " + Format.temp(sensor.temperatureC))
                 + " · " + secondary(sensor));
+        detailMeta.setVisibility(View.VISIBLE);
+        detailTemp.setText(sensor.temperatureC == null ? "—" : Format.temp(sensor.temperatureC));
+        detailTemp.setTextColor(sensor.temperatureC == null ? Palette.MUTED : Palette.INK);
+        detailTemp.setVisibility(View.VISIBLE);
     }
 }

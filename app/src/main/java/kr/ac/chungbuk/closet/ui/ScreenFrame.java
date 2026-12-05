@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -14,11 +15,12 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 
 /**
  * B-plan screen frame: a hero on top (white text), a white card that overlaps the hero by 24dp with
  * 24dp top corners, and the four bottom tabs. Photo heroes use the season illustration with a dark
- * gradient; the others use CBNU Red.
+ * gradient; the others use CBNU Red with faint isotherm lines ({@link Isotherms}).
  */
 public final class ScreenFrame {
     public final FrameLayout heroContent;
@@ -27,10 +29,15 @@ public final class ScreenFrame {
     private final Activity activity;
     private final ImageView heroImage;
     private final boolean photo;
+    /** Holds the scrolling page; bottom bars and notices float over its lower edge. */
+    private final FrameLayout body;
+    private TextView notice;
+    private final Runnable hideNotice = this::hideNotice;
 
     private ScreenFrame(Activity activity, FrameLayout heroContent, LinearLayout card, ScrollView scroll,
-                        ImageView heroImage, boolean photo) {
+                        ImageView heroImage, boolean photo, FrameLayout body) {
         this.activity = activity;
+        this.body = body;
         this.heroContent = heroContent;
         this.card = card;
         this.scroll = scroll;
@@ -53,7 +60,11 @@ public final class ScreenFrame {
         scroll.addView(column, new ScrollView.LayoutParams(Ui.MATCH, Ui.WRAP));
 
         FrameLayout hero = new FrameLayout(activity);
-        hero.setBackgroundColor(Palette.RED);
+        if (photo) {
+            hero.setBackgroundColor(Palette.RED);
+        } else {
+            hero.setBackground(new Isotherms(activity.getResources().getDisplayMetrics().density));
+        }
         ImageView image = new ImageView(activity);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -61,13 +72,13 @@ public final class ScreenFrame {
         if (photo) {
             View shade = new View(activity);
             shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0xA6000000, 0x66000000, 0x8C000000}));
+                    new int[]{0xB3140A0E, 0x6B140A0E, 0x52140A0E, 0x8C140A0E}));
             hero.addView(shade, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         }
         FrameLayout content = new FrameLayout(activity);
         content.setClipToPadding(false);
         int side = Ui.dp(activity, 20);
-        int top = Ui.dp(activity, 18);
+        int top = Ui.dp(activity, 12);
         int bottom = Ui.dp(activity, 44);
         content.setPadding(side, top, side, bottom);
         hero.addView(content, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
@@ -80,13 +91,15 @@ public final class ScreenFrame {
         float radius = Ui.dp(activity, 24);
         cardBackground.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
         card.setBackground(cardBackground);
-        int cardBottom = Ui.dp(activity, 16);
-        card.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 20), Ui.dp(activity, 16), cardBottom);
+        int cardBottom = Ui.dp(activity, 20);
+        card.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 24), Ui.dp(activity, 20), cardBottom);
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f);
         cardParams.topMargin = -Ui.dp(activity, 24);
         column.addView(card, cardParams);
 
-        root.addView(scroll, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f));
+        FrameLayout body = new FrameLayout(activity);
+        body.addView(scroll, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        root.addView(body, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f));
         View tabs = tab == null ? null : BottomTabs.create(activity, tab);
         if (tabs != null) {
             root.addView(tabs, new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
@@ -125,7 +138,7 @@ public final class ScreenFrame {
             return insets;
         });
 
-        ScreenFrame frame = new ScreenFrame(activity, content, card, scroll, image, photo);
+        ScreenFrame frame = new ScreenFrame(activity, content, card, scroll, image, photo, body);
         frame.refreshBackground();
         return frame;
     }
@@ -138,6 +151,53 @@ public final class ScreenFrame {
         }
         Bitmap bitmap = HeroBackground.bitmap(activity);
         heroImage.setImageBitmap(bitmap);
+    }
+
+    /** Pins a bar to the bottom of the page, above the tabs. The caller shows and hides it. */
+    public void addBottomBar(View bar) {
+        body.addView(bar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP, Gravity.BOTTOM));
+    }
+
+    /**
+     * Short dark notice near the bottom. A new notice replaces the current one at once instead of
+     * queueing like a Toast.
+     *
+     * @param bottomPx distance from the bottom of the page, e.g. above a visible bottom bar
+     */
+    public void notice(CharSequence message, int bottomPx) {
+        if (notice == null) {
+            notice = Ui.text(activity, "", 14, Palette.WHITE, false);
+            notice.setTypeface(Ui.medium());
+            notice.setGravity(Gravity.CENTER);
+            notice.setBackground(Ui.round(Palette.NOTICE, Ui.dp(activity, 999)));
+            int side = Ui.dp(activity, 18);
+            notice.setPadding(side, Ui.dp(activity, 12), side, Ui.dp(activity, 12));
+            notice.setElevation(Ui.dp(activity, 6));
+            notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            notice.setAlpha(0f);
+            notice.setVisibility(View.GONE);
+            body.addView(notice, new FrameLayout.LayoutParams(Ui.WRAP, Ui.WRAP,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        }
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) notice.getLayoutParams();
+        params.bottomMargin = bottomPx + Ui.dp(activity, 12);
+        notice.setLayoutParams(params);
+        notice.setText(message);
+        notice.removeCallbacks(hideNotice);
+        notice.animate().cancel();
+        boolean wasHidden = notice.getVisibility() != View.VISIBLE;
+        notice.setVisibility(View.VISIBLE);
+        notice.bringToFront();
+        if (wasHidden) {
+            notice.setTranslationY(Ui.dp(activity, 8));
+        }
+        notice.animate().alpha(1f).translationY(0).setDuration(160).start();
+        notice.postDelayed(hideNotice, 1600);
+    }
+
+    private void hideNotice() {
+        notice.animate().alpha(0f).translationY(Ui.dp(activity, 4)).setDuration(180)
+                .withEndAction(() -> notice.setVisibility(View.GONE)).start();
     }
 
     @SuppressWarnings("deprecation")

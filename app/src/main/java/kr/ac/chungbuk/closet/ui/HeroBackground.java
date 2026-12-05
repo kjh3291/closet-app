@@ -1,7 +1,6 @@
 package kr.ac.chungbuk.closet.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -64,21 +63,13 @@ public final class HeroBackground {
         return AssetImages.load(context, assetPath(resolve(saved(context), KoreanTime.month())), true);
     }
 
+    /** Small copy of a season background for the picker. */
+    public static Bitmap preview(Context context, Choice season) {
+        return AssetImages.sampled(context, assetPath(season), 4);
+    }
+
+    /** Opens the preview picker; runs changed after a different background is saved. */
     public static void choose(Activity activity, Runnable changed) {
-        Choice current = saved(activity);
-        Choice[] choices = Choice.values();
-        String[] labels = new String[choices.length];
-        for (int i = 0; i < choices.length; i++) {
-            labels[i] = choices[i].label;
-        }
-        new AlertDialog.Builder(activity)
-                .setTitle("배경 바꾸기")
-                .setSingleChoiceItems(labels, current.ordinal(), (dialog, which) -> {
-                    save(activity, choices[which]);
-                    dialog.dismiss();
-                    changed.run();
-                })
-                .setNegativeButton("취소", null)
-                .show();
+        BackgroundPicker.show(activity, changed);
     }
 }

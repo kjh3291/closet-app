@@ -1,11 +1,12 @@
 package kr.ac.chungbuk.closet.reward;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -23,6 +24,8 @@ import kr.ac.chungbuk.closet.ui.PendingRequestId;
 import kr.ac.chungbuk.closet.ui.ProgressLine;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
+import kr.ac.chungbuk.closet.ui.Sheet;
+import kr.ac.chungbuk.closet.ui.Ticket;
 import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
@@ -33,6 +36,8 @@ import java.time.Instant;
 /** U7 포인트·교환: 잔액, 오늘 수집 적립, 쿠폰 교환, 적립·차감 내역, 쿠폰함 진입 (A3, A10, A11, A12). */
 public final class PointsActivity extends Activity {
     private static final int HISTORY_LIMIT = 50;
+    /** Width of the ticket stub that holds the exchange button. */
+    private static final int STUB_DP = 100;
 
     private SharedPreferences storage;
     private ClosetApi api;
@@ -50,47 +55,40 @@ public final class PointsActivity extends Activity {
         super.onCreate(savedInstanceState);
         storage = Session.storage(this);
         api = Session.api();
-        ScreenFrame frame = ScreenFrame.install(this, BottomTabs.Tab.POINTS, 170, false);
+        ScreenFrame frame = ScreenFrame.install(this, BottomTabs.Tab.POINTS, 184, false);
         LinearLayout hero = Ui.column(this);
         LinearLayout top = Ui.row(this);
-        top.addView(Ui.heroText(this, "포인트", 22, true), Ui.weighted(1));
-        TextView coupons = Ui.heroText(this, "쿠폰함 ›", 13, true);
-        coupons.setShadowLayer(0, 0, 0, 0);
-        coupons.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.TICKET, Palette.WHITE, 16), null, null, null);
-        coupons.setCompoundDrawablePadding(Ui.dp(this, 6));
-        coupons.setGravity(Gravity.CENTER_VERTICAL);
-        coupons.setBackground(Ui.pressable(Ui.round(0x33FFFFFF, Ui.dp(this, 999))));
-        coupons.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        top.addView(Ui.heroTitle(this, "포인트"), Ui.weighted(1));
+        TextView coupons = Ui.heroPill(this, "쿠폰함 ›", Icons.Type.TICKET);
         coupons.setOnClickListener(view -> startActivity(new Intent(this, CouponsActivity.class)));
         top.addView(coupons);
         hero.addView(top);
-        hero.addView(Ui.top(this, Ui.heroText(this, "내 포인트", 13, false), 12));
-        balance = Ui.heroText(this, "—", 40, false);
-        balance.setTypeface(Ui.black());
-        hero.addView(balance);
+        hero.addView(Ui.top(this, Ui.heroSub(this, "내 포인트"), 10));
+        balance = Ui.reading(this, "—", 52, Palette.WHITE);
+        hero.addView(Ui.top(this, balance, 2));
         frame.heroContent.addView(hero);
 
         LinearLayout card = frame.card;
-        status = Ui.text(this, "", 13, Palette.DARK_RED, false);
-        Ui.status(status, null);
+        status = Ui.statusView(this);
         card.addView(status);
+        ((LinearLayout.LayoutParams) status.getLayoutParams()).bottomMargin = Ui.dp(this, 12);
         LinearLayout todayRow = Ui.row(this);
-        todayRow.addView(Ui.text(this, "오늘 수집 적립", 14, Palette.INK, true), Ui.weighted(1));
-        today = Ui.text(this, "", 13, Palette.MUTED, false);
+        todayRow.addView(Ui.text(this, "오늘 수집 적립", 15, Palette.INK, true), Ui.weighted(1));
+        today = Ui.reading(this, "", 17, Palette.INK);
         todayRow.addView(today);
-        card.addView(Ui.top(this, todayRow, 4));
+        card.addView(todayRow);
         todayBar = new ProgressLine(this);
-        card.addView(todayBar, Ui.lp(Ui.MATCH, Ui.dp(this, 8)));
-        Ui.top(this, todayBar, 8);
-        capNote = Ui.text(this, capNote(300), 12, Palette.MUTED, false);
-        card.addView(Ui.top(this, capNote, 6));
+        card.addView(todayBar, Ui.lp(Ui.MATCH, Ui.dp(this, 10)));
+        Ui.top(this, todayBar, 10);
+        capNote = Ui.caption(this, capNote(300));
+        card.addView(Ui.top(this, capNote, 8));
 
-        card.addView(Ui.top(this, Ui.sectionTitle(this, "쿠폰 교환"), 24));
+        card.addView(Ui.top(this, Ui.sectionTitle(this, "쿠폰 교환"), 32));
         rewards = Ui.column(this);
-        card.addView(Ui.top(this, rewards, 6));
+        card.addView(Ui.top(this, rewards, 12));
         card.addView(Ui.top(this, Ui.sectionTitle(this, "포인트 내역"), 24));
         history = Ui.column(this);
-        card.addView(Ui.top(this, history, 6));
+        card.addView(Ui.top(this, history, 4));
     }
 
     @Override protected void onResume() {
@@ -119,13 +117,14 @@ public final class PointsActivity extends Activity {
         int earned = me.optInt("today_collect_points");
         int cap = me.optInt("daily_cap", 300);
         today.setText(earned + " / " + Format.points(cap));
+        todayBar.setSegments(cap > 0 && cap % 100 == 0 ? Math.min(10, cap / 100) : 1);
         todayBar.setFraction(cap <= 0 ? 0 : earned / (float) cap);
         capNote.setText(capNote(cap));
 
         rewards.removeAllViews();
         JSONArray items = Json.array(catalog, "rewards");
         if (items.length() == 0) {
-            rewards.addView(Ui.text(this, "지금 교환할 수 있는 쿠폰이 없어요.", 13, Palette.MUTED, false));
+            rewards.addView(Ui.empty(this, Icons.Type.TICKET, "지금 교환할 수 있는 쿠폰이 없어요."));
         }
         for (int i = 0; i < items.length(); i++) {
             JSONObject reward = items.optJSONObject(i);
@@ -137,27 +136,34 @@ public final class PointsActivity extends Activity {
         history.removeAllViews();
         JSONArray entries = Json.array(points, "history");
         if (entries.length() == 0) {
-            history.addView(Ui.text(this, "아직 포인트 내역이 없어요.", 13, Palette.MUTED, false));
+            history.addView(Ui.top(this, Ui.empty(this, Icons.Type.LIST, "아직 포인트 내역이 없어요."), 8));
         }
         for (int i = 0; i < entries.length(); i++) {
             JSONObject entry = entries.optJSONObject(i);
             if (entry == null) {
                 continue;
             }
+            int amount = entry.optInt("amount");
             LinearLayout row = Ui.row(this);
+            row.setMinimumHeight(Ui.dp(this, 64));
             row.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            row.addView(amount < 0
+                    ? Ui.iconBadge(this, Icons.Type.MINUS, Palette.INK, Palette.SURFACE, 36)
+                    : Ui.iconBadge(this, Icons.Type.PLUS, Palette.RED, Palette.RED_TINT, 36));
             LinearLayout texts = Ui.column(this);
+            texts.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
             String description = Json.str(entry, "description");
             texts.addView(Ui.text(this, description == null ? reasonLabel(entry.optString("reason")) : description,
-                    14, Palette.INK, false));
+                    15, Palette.INK, false));
             Instant created = KoreanTime.parse(Json.str(entry, "created_at"));
-            texts.addView(Ui.text(this, reasonLabel(entry.optString("reason"))
-                    + (created == null ? "" : " · " + KoreanTime.dateTime(created)), 12, Palette.MUTED, false));
+            texts.addView(Ui.caption(this, reasonLabel(entry.optString("reason"))
+                    + (created == null ? "" : " · " + KoreanTime.dateTime(created))));
             row.addView(texts, Ui.weighted(1));
-            int amount = entry.optInt("amount");
-            row.addView(Ui.text(this, Format.signedPoints(amount), 15, amount < 0 ? Palette.INK : Palette.RED, true));
+            row.addView(Ui.reading(this, Format.signedPoints(amount), 18, amount < 0 ? Palette.INK : Palette.RED));
             history.addView(row);
-            history.addView(Ui.divider(this));
+            if (i < entries.length() - 1) {
+                history.addView(Ui.insetDivider(this, 48));
+            }
         }
     }
 
@@ -166,36 +172,60 @@ public final class PointsActivity extends Activity {
         int stock = reward.optInt("stock");
         String name = reward.optString("name");
         LinearLayout row = Ui.row(this);
-        row.setBackground(Ui.outlined(Palette.WHITE, Palette.LINE, Ui.dp(this, 1), Ui.dp(this, 14)));
-        row.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
+        row.setMinimumHeight(Ui.dp(this, 88));
+        // Meal-ticket shape: details on the left, the exchange button on a torn-off stub on the right.
+        row.setBackground(new Ticket(this, Palette.WHITE, Palette.LINE, Ticket.Tear.END, STUB_DP));
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), 0, Ui.dp(this, 14));
         LinearLayout texts = Ui.column(this);
-        texts.addView(Ui.text(this, name, 15, Palette.INK, true));
-        texts.addView(Ui.text(this, Format.points(cost) + " · " + (stock > 0 ? "남은 수량 " + stock + "개" : "품절")
-                + " · 발급 후 " + reward.optInt("valid_days") + "일 사용", 12, Palette.MUTED, false));
+        texts.setPadding(0, 0, Ui.dp(this, 12), 0);
+        texts.addView(Ui.text(this, name, 16, Palette.INK, true));
+        LinearLayout price = Ui.row(this);
+        price.addView(Ui.reading(this, Format.points(cost), 17, Palette.RED));
+        TextView meta = Ui.caption(this, (stock > 0 ? "남은 수량 " + stock + "개" : "품절")
+                + " · 발급 후 " + reward.optInt("valid_days") + "일 사용");
+        meta.setPadding(Ui.dp(this, 8), 0, 0, 0);
+        price.addView(meta, Ui.weighted(1));
+        texts.addView(Ui.top(this, price, 4));
         row.addView(texts, Ui.weighted(1));
         boolean enough = currentBalance >= cost;
         Button exchange = Ui.button(this, stock <= 0 ? "품절" : enough ? "교환" : Format.points(cost - currentBalance)
-                + " 부족", Palette.RED, Palette.WHITE, 38);
-        exchange.setTextSize(13);
+                + " 부족", Palette.RED, Palette.WHITE, 44);
+        exchange.setTextSize(stock > 0 && enough ? 15 : 12);
+        exchange.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        if (stock <= 0 || !enough) {
+            exchange.setBackground(Ui.pressable(Ui.round(Palette.SURFACE_STRONG, Ui.dp(this, 12))));
+            exchange.setTextColor(Palette.MUTED);
+        } else {
+            exchange.setBackground(Ui.pressable(Ui.round(Palette.RED, Ui.dp(this, 12)), 0x40FFFFFF));
+        }
         Ui.enable(exchange, stock > 0 && enough && !redeeming);
+        if (stock <= 0 || !enough) {
+            exchange.setAlpha(1f); // the gray fill and text already say it cannot be pressed
+        }
         exchange.setOnClickListener(view -> confirm(reward));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(Ui.WRAP, Ui.dp(this, 38));
-        params.setMarginStart(Ui.dp(this, 8));
-        row.addView(exchange, params);
+        LinearLayout stub = Ui.row(this);
+        stub.setGravity(Gravity.CENTER);
+        stub.addView(exchange, new LinearLayout.LayoutParams(Ui.dp(this, STUB_DP - 20), Ui.dp(this, 48)));
+        row.addView(stub, new LinearLayout.LayoutParams(Ui.dp(this, STUB_DP), Ui.MATCH));
         LinearLayout wrapper = Ui.column(this);
         wrapper.addView(row);
-        wrapper.setPadding(0, 0, 0, Ui.dp(this, 8));
+        wrapper.setPadding(0, 0, 0, Ui.dp(this, 10));
         return wrapper;
     }
 
     private void confirm(JSONObject reward) {
-        new AlertDialog.Builder(this)
-                .setTitle(reward.optString("name"))
-                .setMessage(Format.points(reward.optInt("cost")) + "를 써서 쿠폰으로 교환할까요?\n교환 후 "
-                        + reward.optInt("valid_days") + "일 안에 사용해야 해요.")
-                .setNegativeButton("취소", null)
-                .setPositiveButton("교환하기", (dialog, which) -> redeem(reward.optInt("id")))
-                .show();
+        int cost = reward.optInt("cost");
+        Sheet sheet = Sheet.confirm(this, reward.optString("name"),
+                Format.points(cost) + "를 써서 쿠폰으로 교환할까요?\n교환 후 "
+                        + reward.optInt("valid_days") + "일 안에 사용해야 해요.",
+                "취소", "교환하기", () -> redeem(reward.optInt("id")));
+        LinearLayout after = Ui.row(this);
+        after.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, 14)));
+        after.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+        after.addView(Ui.text(this, "교환 후 남는 포인트", 14, Palette.MUTED, false), Ui.weighted(1));
+        after.addView(Ui.reading(this, Format.points(Math.max(0, currentBalance - cost)), 18, Palette.INK));
+        sheet.panel.addView(Ui.top(this, after, 16), sheet.panel.getChildCount() - 1);
+        sheet.show();
     }
 
     private void redeem(int rewardId) {
@@ -218,15 +248,7 @@ public final class PointsActivity extends Activity {
         }, coupon -> {
             redeeming = false;
             Instant expires = KoreanTime.parse(Json.str(coupon, "expires_at"));
-            new AlertDialog.Builder(this)
-                    .setTitle("쿠폰을 받았어요")
-                    .setMessage(coupon.optString("reward_name") + "\n코드 " + coupon.optString("code")
-                            + (expires == null ? "" : "\n" + KoreanTime.full(expires) + "까지")
-                            + "\n남은 포인트 " + Format.points(coupon.optInt("balance")))
-                    .setPositiveButton("쿠폰함 보기", (dialog, which) ->
-                            startActivity(new Intent(this, CouponsActivity.class)))
-                    .setNegativeButton("닫기", null)
-                    .show();
+            showCoupon(coupon, expires);
             load(null);
         }, error -> {
             if (Session.restartIfUnauthorized(this, error)) {
@@ -239,6 +261,35 @@ public final class PointsActivity extends Activity {
                 load(ErrorText.forError(error)); // balance or stock changed: refresh but keep the reason
             }
         });
+    }
+
+    /** After an exchange: the new coupon as a ticket, with its code, expiry and the balance left. */
+    private void showCoupon(JSONObject coupon, Instant expires) {
+        Sheet sheet = Sheet.create(this, "쿠폰을 받았어요", null);
+        LinearLayout ticket = Ui.column(this);
+        ticket.setBackground(new Ticket(this, Palette.RED_TINT, Palette.RED_LINE, Ticket.Tear.TOP, 52));
+        ticket.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 18));
+        TextView name = Ui.text(this, coupon.optString("reward_name"), 16, Palette.INK, true);
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        ticket.addView(name, Ui.lp(Ui.MATCH, Ui.dp(this, 52)));
+        String code = coupon.optString("code");
+        TextView codeView = Ui.text(this, CouponsActivity.spaced(code), 30, Palette.INK, true);
+        codeView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        codeView.setLetterSpacing(0.08f);
+        codeView.setTextIsSelectable(true);
+        codeView.setContentDescription("쿠폰 코드 " + code.replace("", " ").trim());
+        ticket.addView(Ui.top(this, codeView, 14));
+        if (expires != null) {
+            ticket.addView(Ui.top(this, Ui.caption(this, KoreanTime.full(expires) + "까지"), 4));
+        }
+        sheet.panel.addView(Ui.top(this, ticket, 16));
+        LinearLayout left = Ui.row(this);
+        left.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        left.addView(Ui.text(this, "남은 포인트", 14, Palette.MUTED, false), Ui.weighted(1));
+        left.addView(Ui.reading(this, Format.points(coupon.optInt("balance")), 18, Palette.INK));
+        sheet.panel.addView(Ui.top(this, left, 14));
+        sheet.actions("닫기", null, "쿠폰함 보기", () -> startActivity(new Intent(this, CouponsActivity.class)));
+        sheet.show();
     }
 
     static String capNote(int dailyCap) {

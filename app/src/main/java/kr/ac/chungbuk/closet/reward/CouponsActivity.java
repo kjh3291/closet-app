@@ -3,17 +3,20 @@ package kr.ac.chungbuk.closet.reward;
 import android.app.Activity;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import kr.ac.chungbuk.closet.ui.Async;
 import kr.ac.chungbuk.closet.ui.BottomTabs;
 import kr.ac.chungbuk.closet.ui.ErrorText;
+import kr.ac.chungbuk.closet.ui.Icons;
 import kr.ac.chungbuk.closet.ui.Json;
 import kr.ac.chungbuk.closet.ui.KoreanTime;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
+import kr.ac.chungbuk.closet.ui.Ticket;
 import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
@@ -26,6 +29,9 @@ import java.util.List;
 
 /** U8 쿠폰함: 8자리 코드, 품목 이름, 만료 일시(한국 시간), 사용 가능/만료 (A13). */
 public final class CouponsActivity extends Activity {
+    /** Height of the ticket's header (name and state) above the tear line. */
+    private static final int HEADER_DP = 52;
+
     private TextView summary;
     private TextView status;
     private LinearLayout list;
@@ -34,16 +40,15 @@ public final class CouponsActivity extends Activity {
         super.onCreate(savedInstanceState);
         ScreenFrame frame = ScreenFrame.install(this, BottomTabs.Tab.POINTS, 150, false);
         LinearLayout hero = Ui.column(this);
-        hero.addView(Ui.heroText(this, "쿠폰함", 22, true));
-        summary = Ui.heroText(this, "쿠폰을 불러오는 중…", 13, false);
+        hero.addView(Ui.heroTitle(this, "쿠폰함"));
+        summary = Ui.heroSub(this, "쿠폰을 불러오는 중…");
         hero.addView(Ui.top(this, summary, 6));
         frame.heroContent.addView(hero);
 
-        status = Ui.text(this, "", 13, Palette.DARK_RED, false);
-        Ui.status(status, null);
+        status = Ui.statusView(this);
         frame.card.addView(status);
         list = Ui.column(this);
-        frame.card.addView(Ui.top(this, list, 4));
+        frame.card.addView(Ui.top(this, list, 0));
     }
 
     @Override protected void onResume() {
@@ -87,33 +92,35 @@ public final class CouponsActivity extends Activity {
             list.addView(couponCard(coupon, expires, expired));
         }
         if (items.isEmpty()) {
-            list.addView(Ui.text(this, "아직 받은 쿠폰이 없어요. 포인트 화면에서 교환해 보세요.", 14, Palette.MUTED, false));
+            list.addView(Ui.empty(this, Icons.Type.TICKET, "아직 받은 쿠폰이 없어요. 포인트 화면에서 교환해 보세요."));
         }
         summary.setText("사용 가능 " + usable + "장 · 전체 " + items.size() + "장");
     }
 
     private LinearLayout couponCard(JSONObject coupon, Instant expires, boolean expired) {
         LinearLayout card = Ui.column(this);
-        card.setBackground(Ui.outlined(expired ? Palette.SURFACE : Palette.WHITE,
-                expired ? Palette.LINE : Palette.RED, Ui.dp(this, expired ? 1 : 2), Ui.dp(this, 14)));
-        card.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
+        card.setBackground(new Ticket(this, expired ? Palette.SURFACE : Palette.WHITE,
+                expired ? Palette.LINE : Palette.RED, Ticket.Tear.TOP, HEADER_DP));
+        card.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 18));
         LinearLayout top = Ui.row(this);
-        top.addView(Ui.text(this, coupon.optString("reward_name"), 15, expired ? Palette.MUTED : Palette.INK, true),
+        top.addView(Ui.text(this, coupon.optString("reward_name"), 16, expired ? Palette.MUTED : Palette.INK, true),
                 Ui.weighted(1));
-        top.addView(expired ? Ui.chip(this, "만료", Palette.DARK_GRAY, 0xFFEDEBE6)
-                : Ui.chip(this, "사용 가능", Palette.OK_TEXT, Palette.OK_BG));
-        card.addView(top);
+        top.addView(expired ? Ui.chip(this, "만료", Palette.DARK_GRAY, Palette.SURFACE_STRONG)
+                : Ui.chip(this, "사용 가능", Ui.Tone.OK));
+        card.addView(top, Ui.lp(Ui.MATCH, Ui.dp(this, HEADER_DP)));
         String code = coupon.optString("code");
-        TextView codeView = Ui.text(this, spaced(code), 26, expired ? Palette.MUTED : Palette.INK, true);
+        TextView codeView = Ui.text(this, spaced(code), 30, expired ? Palette.MUTED : Palette.INK, true);
         codeView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         codeView.setLetterSpacing(0.08f);
         codeView.setTextIsSelectable(!expired);
         codeView.setContentDescription("쿠폰 코드 " + code.replace("", " ").trim());
-        card.addView(Ui.top(this, codeView, 8));
-        card.addView(Ui.top(this, Ui.text(this, expires == null ? "만료 일시 미정"
-                : KoreanTime.full(expires) + (expired ? " 만료" : "까지 사용"), 12, Palette.MUTED, false), 4));
+        card.addView(Ui.top(this, codeView, 14));
+        TextView until = Ui.caption(this, expires == null ? "만료 일시 미정"
+                : KoreanTime.full(expires) + (expired ? " 만료" : "까지 사용"));
+        until.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(Ui.top(this, until, 4));
         LinearLayout wrapper = Ui.column(this);
-        wrapper.setPadding(0, 0, 0, Ui.dp(this, 10));
+        wrapper.setPadding(0, 0, 0, Ui.dp(this, 12));
         wrapper.addView(card);
         return wrapper;
     }

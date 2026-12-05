@@ -12,7 +12,10 @@ import android.graphics.drawable.Drawable;
 
 /** Line icons drawn on a 24-unit grid, so the app needs no icon library. */
 public final class Icons extends Drawable {
-    public enum Type { HOME, MAP, SHIRT, COINS, GEAR, PIN, LOCK, GIFT, IMAGE, CHECK, ALERT, SIGNAL, TICKET }
+    public enum Type {
+        HOME, MAP, SHIRT, COINS, GEAR, PIN, LOCK, GIFT, IMAGE, CHECK, ALERT, SIGNAL, TICKET,
+        CHEVRON, SNOW, SUN, PLUS, MINUS, CHAT, LIST
+    }
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path;
@@ -22,7 +25,7 @@ public final class Icons extends Drawable {
         this.size = sizePx;
         this.path = pathFor(type);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(2f);
+        paint.setStrokeWidth(1.9f);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setColor(color);
@@ -188,6 +191,72 @@ public final class Icons extends Drawable {
                 p.lineTo(15, 13);
                 p.moveTo(15, 16);
                 p.lineTo(15, 18);
+                break;
+            case CHEVRON:
+                p.moveTo(9, 5);
+                p.lineTo(16, 12);
+                p.lineTo(9, 19);
+                break;
+            case SNOW:
+                for (int k = 0; k < 3; k++) {
+                    double angle = Math.PI / 3 * k + Math.PI / 2;
+                    float dx = (float) (9 * Math.cos(angle));
+                    float dy = (float) (9 * Math.sin(angle));
+                    p.moveTo(12 - dx, 12 - dy);
+                    p.lineTo(12 + dx, 12 + dy);
+                }
+                for (int k = 0; k < 6; k++) {
+                    double angle = Math.PI / 3 * k + Math.PI / 2;
+                    float baseX = (float) (12 + 5.5 * Math.cos(angle));
+                    float baseY = (float) (12 + 5.5 * Math.sin(angle));
+                    for (int side = -1; side <= 1; side += 2) {
+                        double branch = angle + side * 0.6;
+                        p.moveTo(baseX, baseY);
+                        p.lineTo((float) (12 + 8.2 * Math.cos(branch)), (float) (12 + 8.2 * Math.sin(branch)));
+                    }
+                }
+                break;
+            case SUN:
+                p.addCircle(12, 12, 4, Path.Direction.CW);
+                for (int k = 0; k < 8; k++) {
+                    double angle = Math.PI / 4 * k;
+                    p.moveTo((float) (12 + 7 * Math.cos(angle)), (float) (12 + 7 * Math.sin(angle)));
+                    p.lineTo((float) (12 + 9.5 * Math.cos(angle)), (float) (12 + 9.5 * Math.sin(angle)));
+                }
+                break;
+            case PLUS:
+                p.moveTo(12, 6);
+                p.lineTo(12, 18);
+                p.moveTo(6, 12);
+                p.lineTo(18, 12);
+                break;
+            case MINUS:
+                p.moveTo(6, 12);
+                p.lineTo(18, 12);
+                break;
+            case CHAT:
+                p.moveTo(4, 5);
+                p.lineTo(20, 5);
+                p.lineTo(20, 16);
+                p.lineTo(11, 16);
+                p.lineTo(6.5f, 20);
+                p.lineTo(6.5f, 16);
+                p.lineTo(4, 16);
+                p.close();
+                break;
+            case LIST:
+                p.moveTo(9, 7);
+                p.lineTo(20, 7);
+                p.moveTo(9, 12);
+                p.lineTo(20, 12);
+                p.moveTo(9, 17);
+                p.lineTo(20, 17);
+                p.moveTo(4.5f, 7);
+                p.lineTo(4.6f, 7);
+                p.moveTo(4.5f, 12);
+                p.lineTo(4.6f, 12);
+                p.moveTo(4.5f, 17);
+                p.lineTo(4.6f, 17);
                 break;
             default:
                 break;
