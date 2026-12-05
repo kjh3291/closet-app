@@ -15,7 +15,7 @@ API 명세 기준 (0.3.1): [`closet-project/api/openapi.yaml`](https://github.co
 | `closet/` | 옷장, 아바타 착용 | U6 | 김동효 |
 | `reward/` | 포인트·교환, 쿠폰함 | U7, U8 | 김동효 |
 | `api/` | 앱 HTTP 클라이언트, 응답 모델 | — | 공통 |
-| `res/drawable/clothes/` | 의복 이미지 (파일명 = 의복 ID, 예: `coat_wool_01.png`) | — | 김동효 |
+| `assets/` | 의복 이미지 `clothes/<의복 ID>.png`(예: `coat_wool_01.png`), 아바타 `avatar/`, 히어로 배경 `backgrounds/`. 규격은 [`docs/avatar-assets.md`](docs/avatar-assets.md) | — | 김동효 |
 | `app/src/test/` | 패킷 파싱 단위 테스트 | — | 오경원 |
 
 ## 지켜야 할 것

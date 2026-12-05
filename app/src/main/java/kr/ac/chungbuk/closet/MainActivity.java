@@ -2,6 +2,8 @@ package kr.ac.chungbuk.closet;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.location.LocationManager;
@@ -9,11 +11,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
-import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import kr.ac.chungbuk.closet.api.ClosetApi;
@@ -24,9 +24,15 @@ import kr.ac.chungbuk.closet.ble.PacketSelection;
 import kr.ac.chungbuk.closet.ble.SensorIntegration;
 import kr.ac.chungbuk.closet.ble.SensorPacket;
 import kr.ac.chungbuk.closet.collect.CollectResult;
+import kr.ac.chungbuk.closet.collect.CollectResultActivity;
 import kr.ac.chungbuk.closet.collect.CollectionUpload;
+import kr.ac.chungbuk.closet.home.HomeActivity;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput.Style;
+import kr.ac.chungbuk.closet.ui.Palette;
+import kr.ac.chungbuk.closet.ui.ScreenFrame;
+import kr.ac.chungbuk.closet.ui.Session;
+import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -43,6 +49,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    /** Which screen to open: U1 setup, U10 settings or U4 collect. Without it, saved users go home. */
+    public static final String EXTRA_SCREEN = "kr.ac.chungbuk.closet.SCREEN";
+    public static final String SCREEN_SETUP = "setup";
+    public static final String SCREEN_SETTINGS = "settings";
+    public static final String SCREEN_COLLECT = "collect";
+    /** With SCREEN_COLLECT: start collecting at once, as if 수집하기 was pressed (from the map). */
+    public static final String EXTRA_START_COLLECT = "kr.ac.chungbuk.closet.START_COLLECT";
     private static final int BLE_PERMISSION_REQUEST = 1;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
 
@@ -57,6 +70,7 @@ public final class MainActivity extends Activity {
     private Button settingsButton;
     private boolean scanning;
     private boolean busy;
+    private boolean startAfterPermission;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -65,65 +79,76 @@ public final class MainActivity extends Activity {
         api = new ClosetApi(BuildConfig.API_URL);
         uploads = new CollectionUpload(storage, api);
         scanner = new BleScanner(this);
-        if (storage.contains("styles")) {
+        String screen = getIntent().getStringExtra(EXTRA_SCREEN);
+        if (SCREEN_SETTINGS.equals(screen)) {
+            showProfile(true);
+        } else if (SCREEN_COLLECT.equals(screen)) {
             showCollect("");
-        } else {
+            if (savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_START_COLLECT, false)) {
+                startAfterPermission = !uploads.hasPending() && !hasBlePermissions();
+                collectOrRetry();
+            }
+        } else if (SCREEN_SETUP.equals(screen) || !storage.contains("styles")) {
             showProfile(false);
+        } else {
+            openHome();
         }
     }
 
+    public static Intent intent(Context context, String screen) {
+        return new Intent(context, MainActivity.class).putExtra(EXTRA_SCREEN, screen);
+    }
+
+    private void openHome() {
+        startActivity(new Intent(this, HomeActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+
     private void startScreen(String title) {
-        ScrollView scroll = new ScrollView(this);
-        screen = new LinearLayout(this);
-        screen.setOrientation(LinearLayout.VERTICAL);
-        int padding = (int) (24 * getResources().getDisplayMetrics().density);
-        screen.setPadding(padding, padding, padding, padding);
-        scroll.addView(screen);
-        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets edges = insets.getInsets(
-                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
-                                | WindowInsets.Type.ime());
-                view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
-            }
-            return insets;
-        });
-        setContentView(scroll);
-        text(title, 24);
+        ScreenFrame frame = ScreenFrame.install(this, null, 120, false);
+        frame.heroContent.addView(Ui.heroTitle(this, title));
+        screen = frame.card;
     }
 
     private TextView text(String value, int size) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        screen.addView(view);
+        boolean title = size >= 20;
+        TextView view = Ui.text(this, value, title ? size : 15, title ? Palette.INK : Palette.MUTED, title);
+        view.setLineSpacing(0, 1.4f);
+        screen.addView(Ui.top(this, view, screen.getChildCount() == 0 ? 0 : 20));
         return view;
     }
 
     private Button button(String label, Runnable action) {
-        Button button = new Button(this);
-        button.setAllCaps(false);
-        button.setText(label);
+        return addButton(Ui.primary(this, label), action);
+    }
+
+    private Button secondaryButton(String label, Runnable action) {
+        return addButton(Ui.secondary(this, label), action);
+    }
+
+    private Button addButton(Button button, Runnable action) {
         button.setOnClickListener(view -> action.run());
-        screen.addView(button);
+        screen.addView(Ui.top(this, button, 10));
         return button;
     }
 
     private EditText decimalInput(String label) {
         EditText input = new EditText(this);
+        Ui.field(this, input);
         input.setContentDescription(label);
         input.setHint(label);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setSaveEnabled(false);
-        screen.addView(input);
+        screen.addView(Ui.top(this, input, 10));
         return input;
     }
 
     private void showProfile(boolean editing) {
         startScreen(editing ? "설정" : "시작 설정");
         text("주변 센서를 찾으려면 블루투스와 정확한 위치 권한이 필요해요.", 16);
-        button("수집 권한 확인", this::requestBlePermissions);
+        secondaryButton("수집 권한 확인", this::requestBlePermissions);
         text("서버에는 체형 구간만 저장돼요.", 16);
         ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
         if (editing) {
@@ -149,7 +174,13 @@ public final class MainActivity extends Activity {
         updateStyleLabels(selected, styleButtons);
         status = text("", 16);
         Button save = button("저장", () -> {});
-        Button back = editing ? button("돌아가기", () -> showCollect("")) : null;
+        Button back = editing ? secondaryButton("돌아가기", () -> {
+            if (SCREEN_SETTINGS.equals(getIntent().getStringExtra(EXTRA_SCREEN))) {
+                finish();
+            } else {
+                showCollect("");
+            }
+        }) : null;
         save.setOnClickListener(view -> {
             try {
                 if (selected.isEmpty()) {
@@ -201,7 +232,11 @@ public final class MainActivity extends Activity {
                     current.setText(getString(R.string.profile_summary, bmiLabel, bmi, feedback, request));
                 });
             } catch (IOException | JSONException | IllegalArgumentException e) {
-                onScreen(() -> current.setText(messageFor(e)));
+                onScreen(() -> {
+                    if (!Session.restartIfUnauthorized(this, e)) {
+                        current.setText(messageFor(e));
+                    }
+                });
             }
         });
     }
@@ -226,6 +261,10 @@ public final class MainActivity extends Activity {
             String name = names[style.ordinal()];
             Button button = styleButtons[style.ordinal()];
             button.setText(rank > 0 ? rank + "순위 · " + name : name);
+            button.setBackground(Ui.pressable(rank > 0
+                    ? Ui.outlined(Palette.RED_TINT, Palette.RED, Ui.dp(this, 2), Ui.dp(this, Ui.R_BUTTON))
+                    : Ui.outlined(Palette.SURFACE, Palette.SURFACE, Ui.dp(this, 2), Ui.dp(this, Ui.R_BUTTON))));
+            button.setTextColor(rank > 0 ? Palette.RED : Palette.INK);
             button.setEnabled(rank > 0 || selected.size() < 3);
         }
     }
@@ -234,18 +273,35 @@ public final class MainActivity extends Activity {
         NETWORK.execute(() -> {
             try {
                 String token = storage.getString("token", "");
-                if (token.isEmpty()) {
-                    token = api.createUser().getString("token");
-                    if (token.isEmpty() || !storage.edit().putString("token", token).commit()) {
-                        throw new IOException("Could not persist the anonymous session");
-                    }
+                boolean stored = !token.isEmpty();
+                if (!stored) {
+                    token = signUp();
                 }
-                api.updateProfile(token, request);
+                boolean renewed = false;
+                try {
+                    api.updateProfile(token, request);
+                } catch (ClosetApi.ApiFailure e) {
+                    if (e.status != 401 || !stored) {
+                        throw e;
+                    }
+                    // The stored account is gone from the server. The user is already on this screen, so
+                    // save the same input under a new anonymous account (once) instead of reopening it.
+                    if (!Session.forgetAccount(storage)) {
+                        throw new IOException("Could not drop the old session");
+                    }
+                    token = signUp();
+                    api.updateProfile(token, request);
+                    renewed = true;
+                }
                 if (!storage.edit().putString("styles", styles.toString())
                         .putString("bmi_band", request.getString("bmi_band")).commit()) {
                     throw new IOException("Could not persist the completed setup");
                 }
-                onScreen(() -> showCollect("설정을 저장했어요."));
+                String notice = renewed ? "계정을 새로 만들어 설정을 저장했어요." : "설정을 저장했어요.";
+                onScreen(() -> {
+                    HomeActivity.noticeOnOpen(notice);
+                    openHome();
+                });
             } catch (IOException | JSONException e) {
                 onScreen(() -> {
                     status.setText(messageFor(e));
@@ -258,15 +314,28 @@ public final class MainActivity extends Activity {
         });
     }
 
+    /** A1: a new anonymous account. The token is committed before it is used. */
+    private String signUp() throws IOException, JSONException {
+        String token = api.createUser().getString("token");
+        if (token.isEmpty() || !storage.edit().putString("token", token).commit()) {
+            throw new IOException("Could not persist the anonymous session");
+        }
+        return token;
+    }
+
     private void showCollect(String message) {
         startScreen("센서 수집");
         status = text(message, 16);
         scanButton = button("수집하기", this::collectOrRetry);
         demoButton = null;
         if (BuildConfig.DEBUG && BuildConfig.API_URL.equals("http://10.0.2.2:4010")) {
-            demoButton = button("테스트 센서로 수집", this::collectFixture);
+            demoButton = secondaryButton("테스트 센서로 수집", this::collectFixture);
         }
-        settingsButton = button("설정", () -> showProfile(true));
+        settingsButton = secondaryButton("설정", () -> showProfile(true));
+        if (getIntent().getBooleanExtra(EXTRA_START_COLLECT, false)) {
+            // Opened from the map to collect: settings live under the home gear, not here.
+            settingsButton.setVisibility(View.GONE);
+        }
         updateCollectButtons();
     }
 
@@ -350,6 +419,9 @@ public final class MainActivity extends Activity {
                 }
                 onScreen(() -> {
                     busy = false;
+                    if (Session.restartIfUnauthorized(this, e)) {
+                        return;
+                    }
                     status.setText(messageFor(e));
                     updateCollectButtons();
                 });
@@ -358,15 +430,9 @@ public final class MainActivity extends Activity {
     }
 
     private void showUploadReceipt(CollectResult result) {
-        // U5 can take this same result object when its screen is available.
-        String labMessage;
-        switch (result.labStatus) {
-            case SENT: labMessage = "연구실 전송 완료"; break;
-            case FAILED: labMessage = "연구실 전송 실패 (재시도 " + result.labRetries + "회)"; break;
-            case UNCONFIGURED: labMessage = "연구실 전송 설정 대기"; break;
-            default: labMessage = getString(R.string.lab_result_unknown);
-        }
-        showCollect("수집 저장 완료 · " + result.sensorName + "\n" + labMessage);
+        // U5 shows the saved collection, including the lab status and 0P reasons.
+        startActivity(CollectResultActivity.intent(this, result));
+        finish();
     }
 
     private boolean isLocationEnabled() {
@@ -409,6 +475,10 @@ public final class MainActivity extends Activity {
             status.setText(hasBlePermissions()
                     ? "수집 권한을 허용했어요."
                     : "기기 설정에서 주변 기기와 정확한 위치 권한을 허용해 주세요.");
+            if (startAfterPermission && hasBlePermissions() && scanButton != null) {
+                collectOrRetry();
+            }
+            startAfterPermission = false;
         }
     }
 

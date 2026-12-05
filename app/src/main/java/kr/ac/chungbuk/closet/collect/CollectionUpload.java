@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 public final class CollectionUpload {
-    private static final String PENDING = "pending_collection";
+    /** Storage key of the unfinished A6 request. Session drops it together with the token on a 401. */
+    public static final String PENDING = "pending_collection";
     // After the BLE scan (up to 10 s), leave time to render the outcome in the 15 s budget.
     private static final long SERVER_TIMEOUT_SECONDS = 4;
     private final SharedPreferences storage;
@@ -80,7 +81,7 @@ public final class CollectionUpload {
             clearPending();
             return result;
         } catch (ClosetApi.ApiFailure e) {
-            if (!e.retryable() && e.status != 401) {
+            if (!e.retryable()) {
                 clearPending();
             }
             throw e;
