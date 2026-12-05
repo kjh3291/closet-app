@@ -31,6 +31,7 @@ import kr.ac.chungbuk.closet.ui.Icons;
 import kr.ac.chungbuk.closet.ui.Json;
 import kr.ac.chungbuk.closet.ui.KoreanTime;
 import kr.ac.chungbuk.closet.ui.Palette;
+import kr.ac.chungbuk.closet.ui.ScreenCache;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Sheet;
@@ -92,6 +93,17 @@ public final class HomeActivity extends Activity {
         storage = Session.storage(this);
         api = Session.api();
         build();
+        // Opened again while the app runs (for example after setup): show the last result at once, the
+        // refresh in onResume follows. Otherwise cover the card until the first result arrives.
+        JSONObject[] last = ScreenCache.get(this, ScreenCache.HOME, JSONObject[].class);
+        if (last != null && Json.array(last[0], "styles").length() > 0) {
+            me = last[0];
+            recommendation = last[1];
+            map = last[2];
+            render();
+        } else {
+            frame.showLoading();
+        }
     }
 
     /** Message to show once when the home next appears (U1/U10 "설정을 저장했어요."). */
@@ -361,6 +373,8 @@ public final class HomeActivity extends Activity {
                 openSetup();
                 return;
             }
+            ScreenCache.put(this, ScreenCache.HOME, result);
+            frame.hideLoading();
             Ui.status(status, null);
             render();
         }, error -> {
@@ -370,6 +384,7 @@ public final class HomeActivity extends Activity {
             if (current != generation) {
                 return;
             }
+            frame.hideLoading();
             Ui.status(status, ErrorText.forError(error));
         });
     }

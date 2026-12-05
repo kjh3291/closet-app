@@ -22,6 +22,7 @@ import kr.ac.chungbuk.closet.ui.KoreanTime;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.PendingRequestId;
 import kr.ac.chungbuk.closet.ui.ProgressLine;
+import kr.ac.chungbuk.closet.ui.ScreenCache;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Sheet;
@@ -41,6 +42,7 @@ public final class PointsActivity extends Activity {
 
     private SharedPreferences storage;
     private ClosetApi api;
+    private ScreenFrame frame;
     private TextView balance;
     private TextView today;
     private TextView capNote;
@@ -55,7 +57,7 @@ public final class PointsActivity extends Activity {
         super.onCreate(savedInstanceState);
         storage = Session.storage(this);
         api = Session.api();
-        ScreenFrame frame = ScreenFrame.install(this, BottomTabs.Tab.POINTS, 184, false);
+        frame = ScreenFrame.install(this, BottomTabs.Tab.POINTS, 184, false);
         LinearLayout hero = Ui.column(this);
         LinearLayout top = Ui.row(this);
         top.addView(Ui.heroTitle(this, "포인트"), Ui.weighted(1));
@@ -89,6 +91,14 @@ public final class PointsActivity extends Activity {
         card.addView(Ui.top(this, Ui.sectionTitle(this, "포인트 내역"), 24));
         history = Ui.column(this);
         card.addView(Ui.top(this, history, 4));
+
+        // Back on this tab: show the last balance and list at once, the refresh in onResume follows.
+        JSONObject[] last = ScreenCache.get(this, ScreenCache.POINTS, JSONObject[].class);
+        if (last != null) {
+            render(last[0], last[1], last[2]);
+        } else {
+            frame.showLoading();
+        }
     }
 
     @Override protected void onResume() {
@@ -102,10 +112,13 @@ public final class PointsActivity extends Activity {
         Async.run(this, () -> new JSONObject[]{
                 api.getProfile(token), api.listPoints(token, HISTORY_LIMIT), api.listRewards(token)
         }, result -> {
+            ScreenCache.put(this, ScreenCache.POINTS, result);
+            frame.hideLoading();
             Ui.status(status, notice);
             render(result[0], result[1], result[2]);
         }, error -> {
             if (!Session.restartIfUnauthorized(this, error)) {
+                frame.hideLoading();
                 Ui.status(status, ErrorText.forError(error));
             }
         });
@@ -188,10 +201,15 @@ public final class PointsActivity extends Activity {
         texts.addView(Ui.top(this, price, 4));
         row.addView(texts, Ui.weighted(1));
         boolean enough = currentBalance >= cost;
+        // "n P 부족" on two lines, so a larger system font size does not cut it to "1,000P…".
         Button exchange = Ui.button(this, stock <= 0 ? "품절" : enough ? "교환" : Format.points(cost - currentBalance)
-                + " 부족", Palette.RED, Palette.WHITE, 44);
+                + "\n부족", Palette.RED, Palette.WHITE, 44);
         exchange.setTextSize(stock > 0 && enough ? 15 : 12);
-        exchange.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        exchange.setSingleLine(false);
+        exchange.setMaxLines(2);
+        exchange.setLineSpacing(0, 1f);
+        exchange.setMinHeight(Ui.dp(this, 48));
+        exchange.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6));
         if (stock <= 0 || !enough) {
             exchange.setBackground(Ui.pressable(Ui.round(Palette.SURFACE_STRONG, Ui.dp(this, 12))));
             exchange.setTextColor(Palette.MUTED);
@@ -205,7 +223,7 @@ public final class PointsActivity extends Activity {
         exchange.setOnClickListener(view -> confirm(reward));
         LinearLayout stub = Ui.row(this);
         stub.setGravity(Gravity.CENTER);
-        stub.addView(exchange, new LinearLayout.LayoutParams(Ui.dp(this, STUB_DP - 20), Ui.dp(this, 48)));
+        stub.addView(exchange, new LinearLayout.LayoutParams(Ui.dp(this, STUB_DP - 20), Ui.WRAP));
         row.addView(stub, new LinearLayout.LayoutParams(Ui.dp(this, STUB_DP), Ui.MATCH));
         LinearLayout wrapper = Ui.column(this);
         wrapper.addView(row);

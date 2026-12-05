@@ -16,6 +16,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 /**
@@ -381,6 +382,14 @@ public final class Ui {
     }
 
     /** Space that takes the rest of a vertical layout so the last button sits at the bottom. */
+    /** Indeterminate spinner in the given color, hidden from screen readers (the container says what loads). */
+    public static ProgressBar spinner(Context context, int color) {
+        ProgressBar spinner = new ProgressBar(context);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(color));
+        spinner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return spinner;
+    }
+
     public static View filler(Context context) {
         View view = new View(context);
         view.setLayoutParams(new LinearLayout.LayoutParams(MATCH, 0, 1f));

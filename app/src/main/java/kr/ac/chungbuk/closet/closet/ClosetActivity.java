@@ -24,6 +24,7 @@ import kr.ac.chungbuk.closet.ui.Icons;
 import kr.ac.chungbuk.closet.ui.Json;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.ProgressLine;
+import kr.ac.chungbuk.closet.ui.ScreenCache;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Ui;
@@ -45,6 +46,8 @@ public final class ClosetActivity extends Activity {
     private ClosetApi api;
     private ScreenFrame frame;
     private AvatarView avatar;
+    /** Shown in the avatar's place until the outfit arrives, so the avatar never appears without clothes. */
+    private View avatarLoading;
     private LinearLayout chips;
     private TextView milestoneTitle;
     private TextView milestoneCount;
@@ -74,6 +77,16 @@ public final class ClosetActivity extends Activity {
         buildHero(frame.heroContent);
         buildCard(frame.card);
         renderAll();
+        // Back on this tab: show the last outfit at once, the refresh in onResume follows.
+        JSONObject last = ScreenCache.get(this, ScreenCache.CLOSET, JSONObject.class);
+        if (last != null) {
+            apply(last);
+        } else {
+            avatar.setVisibility(View.INVISIBLE);
+            chips.setVisibility(View.INVISIBLE);
+            avatarLoading.setVisibility(View.VISIBLE);
+            frame.showLoading();
+        }
     }
 
     @Override protected void onResume() {
@@ -97,10 +110,16 @@ public final class ClosetActivity extends Activity {
         top.addView(background);
         column.addView(top, Ui.lp(Ui.MATCH, Ui.WRAP));
 
+        FrameLayout avatarBox = new FrameLayout(this);
         avatar = new AvatarView(this);
+        avatarBox.addView(avatar, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+        avatarLoading = Ui.spinner(this, Palette.WHITE);
+        avatarLoading.setVisibility(View.GONE);
+        avatarBox.addView(avatarLoading, new FrameLayout.LayoutParams(
+                Ui.dp(this, 36), Ui.dp(this, 36), Gravity.CENTER));
         LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(Ui.dp(this, 160), 0, 1f);
         avatarParams.topMargin = Ui.dp(this, 2);
-        column.addView(avatar, avatarParams);
+        column.addView(avatarBox, avatarParams);
         chips = Ui.row(this);
         chips.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams chipParams = Ui.lp(Ui.MATCH, Ui.WRAP);
@@ -204,12 +223,23 @@ public final class ClosetActivity extends Activity {
 
     private void load() {
         String token = Session.token(this);
-        Async.run(this, () -> api.getCloset(token), this::apply,
+        Async.run(this, () -> api.getCloset(token), closet -> {
+                    ScreenCache.put(this, ScreenCache.CLOSET, closet);
+                    apply(closet);
+                },
                 error -> {
                     if (!Session.restartIfUnauthorized(this, error)) {
+                        showAvatar();
                         Ui.status(status, ErrorText.forError(error));
                     }
                 });
+    }
+
+    private void showAvatar() {
+        avatarLoading.setVisibility(View.GONE);
+        avatar.setVisibility(View.VISIBLE);
+        chips.setVisibility(View.VISIBLE);
+        frame.hideLoading();
     }
 
     private void apply(JSONObject closet) {
@@ -238,6 +268,7 @@ public final class ClosetActivity extends Activity {
         loaded = true;
         Ui.status(status, null);
         renderAll();
+        showAvatar();
     }
 
     private void renderMilestone(JSONObject next) {
