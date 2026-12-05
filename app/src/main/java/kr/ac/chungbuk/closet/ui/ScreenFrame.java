@@ -93,7 +93,12 @@ public final class ScreenFrame {
         card.setBackground(cardBackground);
         int cardBottom = Ui.dp(activity, 20);
         card.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 24), Ui.dp(activity, 20), cardBottom);
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(Ui.MATCH, 0, 1f);
+        // WRAP (not 0) with weight 1: when the page is shorter than the screen, fillViewport measures the
+        // column again at the screen height, and a 0-height weighted child then gets "screen − hero" while
+        // its -24dp overlap is not counted, so a page within 24dp of the screen height came out short and
+        // its last row was squeezed (home "오늘 수집 적립" drew at 38dp). Measuring the content first keeps
+        // the card at least as tall as its content and lets the weight only add the leftover space.
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP, 1f);
         cardParams.topMargin = -Ui.dp(activity, 24);
         column.addView(card, cardParams);
 
