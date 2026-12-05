@@ -3,6 +3,7 @@ package kr.ac.chungbuk.closet.home;
 import android.Manifest;
 import android.animation.LayoutTransition;
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Rect;
 import android.location.Location;
 import android.os.Bundle;
@@ -59,6 +60,8 @@ public final class MapActivity extends Activity {
     private boolean locationFailed;
     private JSONObject lastMap;
     private String selectedId;
+    /** Set when U4 is being opened, so a quick second tap does not open it twice. Cleared in onResume. */
+    private boolean openingCollect;
     private final List<String> collectable = new ArrayList<>();
     private final java.util.Map<String, View> rows = new java.util.HashMap<>();
     /** Refreshes the "n분 후 적립" wording while the button is shown. */
@@ -129,7 +132,7 @@ public final class MapActivity extends Activity {
         retry.setMinHeight(Ui.dp(this, 48));
         retry.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         retry.setBackground(Ui.pressable(Ui.round(Palette.RED_TINT, Ui.dp(this, 12))));
-        retry.setOnClickListener(view -> startActivity(MainActivity.retryCollectionIntent(this)));
+        retry.setOnClickListener(view -> openCollect(MainActivity.retryCollectionIntent(this)));
         retry.setVisibility(View.GONE);
         card.addView(Ui.top(this, retry, 8));
 
@@ -152,7 +155,7 @@ public final class MapActivity extends Activity {
         collect = Ui.primary(this, "근처 센서에서 수집하기 · +100P");
         collect.setOnClickListener(view -> {
             if (selectedId != null && collectable.contains(selectedId)) {
-                startActivity(MainActivity.collectSensorIntent(this, selectedId));
+                openCollect(MainActivity.collectSensorIntent(this, selectedId));
             }
         });
     }
@@ -165,7 +168,14 @@ public final class MapActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         location = DeviceLocation.lastKnown(this);
-        updatePendingRetry();
+        openingCollect = false;
+        if (lastMap != null) {
+            // Coming back from U4: redraw the last map so the retry row, hint and collect button follow
+            // the pending upload at once, even if the refresh below fails.
+            render(lastMap);
+        } else {
+            updatePendingRetry();
+        }
         collect.removeCallbacks(tick);
         collect.post(tick);
         String token = Session.token(this);
@@ -191,6 +201,14 @@ public final class MapActivity extends Activity {
                 }
             });
         }
+    }
+
+    private void openCollect(Intent intent) {
+        if (openingCollect) {
+            return;
+        }
+        openingCollect = true;
+        startActivity(intent);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
