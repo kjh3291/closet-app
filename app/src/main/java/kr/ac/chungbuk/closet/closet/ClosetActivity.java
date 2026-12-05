@@ -89,91 +89,85 @@ public final class ClosetActivity extends Activity {
         column.setGravity(Gravity.CENTER_HORIZONTAL);
         hero.addView(column, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         LinearLayout top = Ui.row(this);
-        top.addView(Ui.heroText(this, "옷장", 22, true), Ui.weighted(1));
-        TextView background = Ui.heroText(this, "배경 바꾸기", 13, true);
-        background.setShadowLayer(0, 0, 0, 0);
-        background.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.IMAGE, Palette.WHITE, 16), null, null, null);
-        background.setCompoundDrawablePadding(Ui.dp(this, 6));
-        background.setGravity(Gravity.CENTER_VERTICAL);
-        background.setBackground(Ui.pressable(Ui.round(0x33FFFFFF, Ui.dp(this, 999))));
-        background.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        TextView title = Ui.heroTitle(this, "옷장");
+        title.setShadowLayer(Ui.dp(this, 6), 0, Ui.dp(this, 1), 0x59000000);
+        top.addView(title, Ui.weighted(1));
+        TextView background = Ui.heroPill(this, "배경 바꾸기", Icons.Type.IMAGE);
         background.setOnClickListener(view -> HeroBackground.choose(this, frame::refreshBackground));
         top.addView(background);
         column.addView(top, Ui.lp(Ui.MATCH, Ui.WRAP));
 
         avatar = new AvatarView(this);
-        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(Ui.dp(this, 150), 0, 1f);
-        avatarParams.topMargin = Ui.dp(this, 4);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(Ui.dp(this, 160), 0, 1f);
+        avatarParams.topMargin = Ui.dp(this, 2);
         column.addView(avatar, avatarParams);
         chips = Ui.row(this);
         chips.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams chipParams = Ui.lp(Ui.MATCH, Ui.WRAP);
-        chipParams.topMargin = Ui.dp(this, 6);
+        chipParams.topMargin = Ui.dp(this, 8);
         column.addView(chips, chipParams);
     }
 
     private void buildCard(LinearLayout card) {
         LinearLayout milestone = Ui.row(this);
-        ImageView gift = new ImageView(this);
-        gift.setImageDrawable(Icons.of(this, Icons.Type.GIFT, Palette.RED, 22));
-        milestone.addView(gift, Ui.lp(Ui.dp(this, 22), Ui.dp(this, 22)));
+        milestone.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, Ui.R_BLOCK)));
+        milestone.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 14));
+        milestone.addView(Ui.iconBadge(this, Icons.Type.GIFT, Palette.RED, Palette.WHITE, 40));
         LinearLayout texts = Ui.column(this);
-        texts.setPadding(Ui.dp(this, 10), 0, 0, 0);
+        texts.setPadding(Ui.dp(this, 12), 0, 0, 0);
         LinearLayout line = Ui.row(this);
-        milestoneTitle = Ui.text(this, "다음 보상을 불러오는 중…", 13, Palette.INK, true);
+        milestoneTitle = Ui.text(this, "다음 보상을 불러오는 중…", 15, Palette.INK, true);
         line.addView(milestoneTitle, Ui.weighted(1));
-        milestoneCount = Ui.text(this, "", 13, Palette.MUTED, false);
+        milestoneCount = Ui.reading(this, "", 16, Palette.MUTED);
         line.addView(milestoneCount);
         texts.addView(line);
         milestoneBar = new ProgressLine(this);
-        LinearLayout.LayoutParams barParams = Ui.lp(Ui.MATCH, Ui.dp(this, 6));
-        barParams.topMargin = Ui.dp(this, 6);
+        LinearLayout.LayoutParams barParams = Ui.lp(Ui.MATCH, Ui.dp(this, 8));
+        barParams.topMargin = Ui.dp(this, 10);
         texts.addView(milestoneBar, barParams);
         milestone.addView(texts, Ui.weighted(1));
         card.addView(milestone);
 
-        LinearLayout tabs = Ui.row(this);
+        LinearLayout tabs = Ui.segmentTrack(this);
         for (int i = 0; i < Clothes.SLOTS.length; i++) {
             String value = Clothes.SLOTS[i];
-            Button tab = Ui.button(this, Clothes.slotLabel(value), Palette.SURFACE, Palette.MUTED, 36);
-            tab.setTextSize(13);
+            Button tab = Ui.segment(this, Clothes.slotLabel(value));
             tab.setOnClickListener(view -> {
                 slot = value;
                 renderAll();
             });
             slotTabs[i] = tab;
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(this, 36), 1f);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
             if (i > 0) {
-                params.setMarginStart(Ui.dp(this, 6));
+                params.setMarginStart(Ui.dp(this, 4));
             }
             tabs.addView(tab, params);
         }
-        card.addView(Ui.top(this, tabs, 16));
+        card.addView(Ui.top(this, tabs, 20));
         grid = Ui.column(this);
         card.addView(Ui.top(this, grid, 12));
-        status = Ui.text(this, "", 13, Palette.DARK_RED, false);
-        Ui.status(status, null);
-        card.addView(Ui.top(this, status, 10));
+        status = Ui.statusView(this);
+        card.addView(Ui.top(this, status, 12));
         buildSaveBar();
     }
 
     private void buildSaveBar() {
         saveBar = Ui.row(this);
         saveBar.setBackground(Ui.round(Palette.WHITE, 0));
-        saveBar.setElevation(Ui.dp(this, 12));
-        int side = Ui.dp(this, 16);
+        saveBar.setElevation(Ui.dp(this, 16));
+        int side = Ui.dp(this, 20);
         saveBar.setPadding(side, Ui.dp(this, 12), side, Ui.dp(this, 12));
-        revert = Ui.secondary(this, "되돌리기");
+        revert = Ui.quiet(this, "되돌리기");
         revert.setOnClickListener(view -> {
             draft.clear();
             draft.putAll(saved);
             Ui.status(status, null);
             renderAll();
         });
-        saveBar.addView(revert, new LinearLayout.LayoutParams(Ui.dp(this, 104), Ui.dp(this, 48)));
+        saveBar.addView(revert, new LinearLayout.LayoutParams(Ui.dp(this, 112), Ui.dp(this, 52)));
         save = Ui.primary(this, "착용 저장");
         save.setOnClickListener(view -> saveWearing());
-        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(0, Ui.dp(this, 52), 1f);
         saveParams.setMarginStart(Ui.dp(this, 10));
         saveBar.addView(save, saveParams);
         saveBar.setVisibility(View.GONE);
@@ -195,7 +189,8 @@ public final class ClosetActivity extends Activity {
             frame.scroll.setClipToPadding(false);
             frame.scroll.setPadding(0, 0, 0, height);
             saveBar.setTranslationY(height);
-            saveBar.animate().translationY(0).setDuration(180).start();
+            saveBar.animate().translationY(0).setDuration(220)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).start();
         } else {
             frame.scroll.setPadding(0, 0, 0, 0);
             saveBar.animate().translationY(saveBar.getHeight()).setDuration(160)
@@ -210,7 +205,11 @@ public final class ClosetActivity extends Activity {
     private void load() {
         String token = Session.token(this);
         Async.run(this, () -> api.getCloset(token), this::apply,
-                error -> Ui.status(status, ErrorText.forError(error)));
+                error -> {
+                    if (!Session.restartIfUnauthorized(this, error)) {
+                        Ui.status(status, ErrorText.forError(error));
+                    }
+                });
     }
 
     private void apply(JSONObject closet) {
@@ -264,8 +263,8 @@ public final class ClosetActivity extends Activity {
             String id = draft.get(value);
             if (id != null) {
                 outfit.put(value, id);
-                TextView chip = Ui.chip(this, nameOf(id), Palette.WHITE, 0x33FFFFFF);
-                chip.setTypeface(android.graphics.Typeface.DEFAULT);
+                TextView chip = Ui.chip(this, nameOf(id), Palette.WHITE, 0);
+                chip.setBackground(Ui.round(0x52000000, Ui.dp(this, 999)));
                 LinearLayout.LayoutParams params = Ui.lp(Ui.WRAP, Ui.WRAP);
                 params.setMarginStart(Ui.dp(this, 3));
                 params.setMarginEnd(Ui.dp(this, 3));
@@ -276,10 +275,7 @@ public final class ClosetActivity extends Activity {
 
         for (int i = 0; i < Clothes.SLOTS.length; i++) {
             boolean active = Clothes.SLOTS[i].equals(slot);
-            slotTabs[i].setBackground(Ui.pressable(Ui.round(active ? Palette.RED : Palette.SURFACE,
-                    Ui.dp(this, 999))));
-            slotTabs[i].setTextColor(active ? Palette.WHITE : Palette.MUTED);
-            slotTabs[i].setSelected(active);
+            Ui.segmentState(this, slotTabs[i], active);
             slotTabs[i].setContentDescription(Clothes.slotLabel(Clothes.SLOTS[i]) + (active ? ", 선택됨" : ""));
         }
         renderGrid();
@@ -322,6 +318,8 @@ public final class ClosetActivity extends Activity {
                 row.setGravity(Gravity.TOP);
                 grid.addView(Ui.top(this, row, i == 0 ? 0 : 8));
             }
+            // Every cell has the same content height (two-line name box), so rows line up without
+            // MATCH_PARENT, which measured unevenly inside the scroll view.
             LinearLayout.LayoutParams params = Ui.weighted(1);
             if (i % COLUMNS > 0) {
                 params.setMarginStart(Ui.dp(this, 8));
@@ -341,15 +339,17 @@ public final class ClosetActivity extends Activity {
         boolean has = owned.containsKey(id);
         boolean wearing = id.equals(draft.get(slot));
         Clothes.Item item = Clothes.find(id);
+        FrameLayout frameCell = new FrameLayout(this);
         LinearLayout cell = Ui.column(this);
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10));
-        int fill = wearing ? Palette.RED_TINT : has ? Palette.WHITE : Palette.SURFACE;
-        cell.setBackground(Ui.pressable(wearing
-                ? Ui.outlined(fill, Palette.RED, Ui.dp(this, 2), Ui.dp(this, 14))
-                : Ui.outlined(fill, Palette.LINE, Ui.dp(this, 1), Ui.dp(this, 14))));
+        cell.setPadding(Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12));
+        // Worn: red ring on pale red. Owned: white with a line. Not owned yet: flat warm gray, picture faded.
+        frameCell.setBackground(Ui.pressable(wearing
+                ? Ui.outlined(Palette.RED_TINT, Palette.RED, Ui.dp(this, 2), Ui.dp(this, Ui.R_BLOCK))
+                : has ? Ui.outlined(Palette.WHITE, Palette.LINE, Math.max(1, Ui.dp(this, 1)), Ui.dp(this, Ui.R_BLOCK))
+                : Ui.round(Palette.SURFACE, Ui.dp(this, Ui.R_BLOCK))));
+        frameCell.addView(cell, new FrameLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
 
-        FrameLayout picture = new FrameLayout(this);
         ImageView image = new ImageView(this);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -363,30 +363,35 @@ public final class ClosetActivity extends Activity {
             ColorMatrix gray = new ColorMatrix();
             gray.setSaturation(0);
             image.setColorFilter(new ColorMatrixColorFilter(gray));
-            image.setAlpha(0.45f);
+            image.setAlpha(0.4f);
         }
-        picture.addView(image, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
-        if (!has) {
-            ImageView lock = new ImageView(this);
-            lock.setImageDrawable(Icons.of(this, Icons.Type.LOCK, Palette.DARK_GRAY, 20));
-            lock.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            picture.addView(lock, new FrameLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22), Gravity.CENTER));
-        }
-        cell.addView(picture, Ui.lp(Ui.dp(this, 64), Ui.dp(this, 64)));
+        cell.addView(image, Ui.lp(Ui.dp(this, 64), Ui.dp(this, 64)));
 
-        TextView name = Ui.text(this, nameOf(id), 13, has ? Palette.INK : Palette.TAB_IDLE, true);
+        TextView name = Ui.text(this, nameOf(id), 14, has ? Palette.INK : Palette.MUTED, true);
         name.setGravity(Gravity.CENTER);
+        name.setMinLines(2);
         name.setMaxLines(2);
-        cell.addView(Ui.top(this, name, 6));
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        cell.addView(Ui.top(this, name, 8));
         String state = wearing ? "착용 중"
                 : has ? "보유" : item != null && item.milestone > 0 ? item.milestone + "회 보상" : "미보유";
-        TextView label = Ui.text(this, state, 11, wearing ? Palette.DARK_RED : Palette.MUTED, false);
+        TextView label = Ui.text(this, state, 12, wearing ? Palette.DARK_RED : Palette.MUTED, wearing);
         label.setGravity(Gravity.CENTER);
         cell.addView(Ui.top(this, label, 2));
-        cell.setContentDescription(nameOf(id) + ", " + state);
-        cell.setSelected(wearing);
-        cell.setOnClickListener(view -> pick(id, has, item));
-        return cell;
+
+        // Corner badge: a check on the worn item, a lock on the ones still to earn.
+        if (wearing || !has) {
+            ImageView badge = Ui.iconBadge(this, wearing ? Icons.Type.CHECK : Icons.Type.LOCK,
+                    wearing ? Palette.WHITE : Palette.MUTED, wearing ? Palette.RED : Palette.WHITE, 24);
+            FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(
+                    Ui.dp(this, 24), Ui.dp(this, 24), Gravity.TOP | Gravity.END);
+            badgeParams.setMargins(0, Ui.dp(this, 8), Ui.dp(this, 8), 0);
+            frameCell.addView(badge, badgeParams);
+        }
+        frameCell.setContentDescription(nameOf(id) + ", " + state);
+        frameCell.setSelected(wearing);
+        frameCell.setOnClickListener(view -> pick(id, has, item));
+        return frameCell;
     }
 
     private void pick(String id, boolean has, Clothes.Item item) {
@@ -436,6 +441,9 @@ public final class ClosetActivity extends Activity {
             renderAll();
             frame.notice("착용을 저장했어요", noticeOffset());
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             saving = false;
             if (last[0] != null) {
                 applyWearing(last[0]);

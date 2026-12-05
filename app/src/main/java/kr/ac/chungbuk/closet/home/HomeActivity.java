@@ -1,33 +1,30 @@
 package kr.ac.chungbuk.closet.home;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.location.Location;
 import android.os.Bundle;
-import android.text.SpannableStringBuilder;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
-import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import kr.ac.chungbuk.closet.MainActivity;
 import kr.ac.chungbuk.closet.api.ClosetApi;
 import kr.ac.chungbuk.closet.closet.Clothes;
-import kr.ac.chungbuk.closet.collect.CollectionUpload;
+import kr.ac.chungbuk.closet.ui.AssetImages;
 import kr.ac.chungbuk.closet.ui.Async;
 import kr.ac.chungbuk.closet.ui.AvatarView;
 import kr.ac.chungbuk.closet.ui.Bands;
 import kr.ac.chungbuk.closet.ui.BottomTabs;
+import kr.ac.chungbuk.closet.ui.ProgressLine;
 import kr.ac.chungbuk.closet.ui.ErrorText;
 import kr.ac.chungbuk.closet.ui.Format;
 import kr.ac.chungbuk.closet.ui.Icons;
@@ -50,7 +47,6 @@ import java.util.Map;
 
 /** U2 홈: 체감 기온 히어로, 오늘의 추천, 피드백(A7), 맞춤 요청·수집 진입 (A3, A4, A5, A7). */
 public final class HomeActivity extends Activity {
-    private static final int LOCATION_REQUEST = 21;
     private static final String FEEDBACK_DAY = "home_feedback_day";
     private static final String FEEDBACK_FEEL = "home_feedback_feel";
     private static final String[] FEELS = {"COLD", "OK", "HOT"};
@@ -70,21 +66,25 @@ public final class HomeActivity extends Activity {
     private LinearLayout outfitGrid;
     private TextView emptyOutfit;
     private final TextView[] outfitNames = new TextView[4];
-    private final TextView[] outfitTags = new TextView[4];
+    private LinearLayout todayCollect;
+    private TextView todayCollectValue;
+    private ProgressLine todayCollectBar;
+    private final ImageView[] outfitImages = new ImageView[4];
+    private LinearLayout advice;
     private TextView message;
     private TextView feedbackReward;
     private TextView feedbackNote;
     private final Button[] feedbackButtons = new Button[3];
-    private Button collect;
-    private TextView collectHint;
 
     private JSONObject me;
     private JSONObject recommendation;
     private JSONObject map;
     private Location location;
-    private boolean locationRequested;
+    private final LocationLookupGate locationLookup = new LocationLookupGate();
     private boolean sending;
     private int generation;
+    /** The hero reading and the card arrive once, after the first load. */
+    private boolean arrived;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -93,10 +93,22 @@ public final class HomeActivity extends Activity {
         build();
     }
 
+    /** Message to show once when the home next appears (U1/U10 "설정을 저장했어요."). */
+    private static CharSequence pendingNotice;
+
+    public static void noticeOnOpen(CharSequence message) {
+        pendingNotice = message;
+    }
+
     @Override protected void onResume() {
         super.onResume();
         frame.refreshBackground();
         refresh();
+        if (pendingNotice != null) {
+            CharSequence message = pendingNotice;
+            pendingNotice = null;
+            frame.card.post(() -> frame.notice(message, 0));
+        }
     }
 
     private void build() {
@@ -109,144 +121,196 @@ public final class HomeActivity extends Activity {
         // Avatar first so the temperature text stays on top if a wide value reaches it.
         avatar = new AvatarView(this);
         FrameLayout.LayoutParams avatarParams = new FrameLayout.LayoutParams(
-                Ui.dp(this, 164), Ui.dp(this, 198), Gravity.BOTTOM | Gravity.END);
-        avatarParams.bottomMargin = -Ui.dp(this, 16);
-        avatarParams.setMarginEnd(-Ui.dp(this, 6));
+                Ui.dp(this, 168), Ui.dp(this, 202), Gravity.BOTTOM | Gravity.END);
+        avatarParams.bottomMargin = -Ui.dp(this, 8);
+        avatarParams.setMarginEnd(-Ui.dp(this, 8));
         hero.addView(avatar, avatarParams);
 
         LinearLayout column = Ui.column(this);
         hero.addView(column, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
 
         LinearLayout top = Ui.row(this);
-        date = Ui.heroText(this, KoreanTime.date(Instant.now()), 13, false);
+        date = Ui.heroText(this, KoreanTime.date(Instant.now()), 14, false);
+        date.setTypeface(Ui.medium());
         top.addView(date, Ui.weighted(1));
-        points = Ui.heroText(this, "", 13, true);
-        points.setShadowLayer(0, 0, 0, 0);
-        points.setBackground(Ui.pressable(Ui.round(0x33FFFFFF, Ui.dp(this, 999))));
-        points.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
-        points.setCompoundDrawablePadding(Ui.dp(this, 4));
-        points.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.COINS, Palette.WHITE, 16), null, null, null);
-        points.setGravity(Gravity.CENTER_VERTICAL);
+        points = Ui.heroPill(this, "", Icons.Type.COINS);
+        points.setTypeface(Ui.numeric());
+        points.setTextSize(15);
         points.setOnClickListener(view -> BottomTabs.open(this, BottomTabs.Tab.POINTS));
         top.addView(points);
         ImageButton gear = new ImageButton(this);
         gear.setImageDrawable(Icons.of(this, Icons.Type.GEAR, Palette.WHITE, 20));
-        gear.setBackground(Ui.pressable(Ui.round(0x33FFFFFF, Ui.dp(this, 999))));
+        int gearInset = Ui.dp(this, 3);
+        gear.setBackground(Ui.pressable(new android.graphics.drawable.InsetDrawable(
+                Ui.round(0x40000000, Ui.dp(this, 999)), gearInset), 0x33FFFFFF));
         gear.setContentDescription("설정");
         gear.setOnClickListener(view -> startActivity(MainActivity.intent(this, MainActivity.SCREEN_SETTINGS)));
-        LinearLayout.LayoutParams gearParams = Ui.lp(Ui.dp(this, 40), Ui.dp(this, 40));
-        gearParams.setMarginStart(Ui.dp(this, 8));
+        LinearLayout.LayoutParams gearParams = Ui.lp(Ui.dp(this, 48), Ui.dp(this, 48));
+        gearParams.setMarginStart(Ui.dp(this, 6));
         top.addView(gear, gearParams);
         column.addView(top);
 
-        source = Ui.heroText(this, "", 12, false);
-        source.setCompoundDrawablePadding(Ui.dp(this, 4));
+        source = Ui.heroText(this, "", 13, false);
         source.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.PIN, Palette.WHITE, 14), null, null, null);
+        source.setCompoundDrawablePadding(Ui.dp(this, 5));
         source.setGravity(Gravity.CENTER_VERTICAL);
-        column.addView(Ui.top(this, source, 14));
+        source.setSingleLine(true);
+        source.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        column.addView(Ui.top(this, source, 4));
 
         LinearLayout feelLabel = Ui.row(this);
-        feelLabel.addView(Ui.heroText(this, "내 체감 기온", 13, true));
+        TextView label = Ui.heroText(this, "내 체감 기온", 14, true);
+        feelLabel.addView(label);
         band = Ui.chip(this, "", Palette.DARK_GRAY, Palette.WHITE);
+        band.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams bandParams = Ui.lp(Ui.WRAP, Ui.WRAP);
         bandParams.setMarginStart(Ui.dp(this, 8));
         feelLabel.addView(band, bandParams);
-        column.addView(Ui.top(this, feelLabel, 12));
-        feel = Ui.heroText(this, "--℃", 76, false);
+        column.addView(Ui.top(this, feelLabel, 10));
+        feel = Ui.heroText(this, "--℃", 80, false);
         feel.setTypeface(Ui.black());
         feel.setIncludeFontPadding(false);
         feel.setLetterSpacing(-0.03f);
-        column.addView(feel);
+        feel.setShadowLayer(Ui.dp(this, 12), 0, Ui.dp(this, 2), 0x52000000);
+        column.addView(Ui.top(this, feel, 2));
         breakdown = Ui.heroText(this, "", 13, false);
         breakdown.setLineSpacing(0, 1.25f);
-        breakdown.setMaxWidth(Ui.dp(this, 200));
+        breakdown.setMaxWidth(Ui.dp(this, 196));
+        breakdown.setTextColor(0xF2FFFFFF);
         column.addView(Ui.top(this, breakdown, 8));
     }
 
     private void buildCard(LinearLayout card) {
-        status = Ui.text(this, "", 13, Palette.DARK_RED, false);
-        Ui.status(status, null);
-        card.addView(status);
+        status = Ui.statusView(this);
+        card.setPadding(card.getPaddingLeft(), Ui.dp(this, 20), card.getPaddingRight(), card.getPaddingBottom());
+        card.addView(status, Ui.lp(Ui.MATCH, Ui.WRAP));
+        Ui.top(this, status, 0);
+        ((LinearLayout.LayoutParams) status.getLayoutParams()).bottomMargin = Ui.dp(this, 10);
 
-        card.addView(Ui.top(this, Ui.sectionTitle(this, "오늘의 추천"), 4));
+        card.addView(Ui.sectionTitle(this, "오늘의 추천"));
+
+        // The recommendation's own sentence comes first: it is the answer to "what do I wear".
+        advice = Ui.row(this);
+        advice.setGravity(Gravity.CENTER_VERTICAL); // the sentence sits level with the speech icon
+        advice.setBackground(Ui.round(Palette.RED_TINT, Ui.dp(this, Ui.R_BLOCK)));
+        advice.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+        advice.addView(Ui.iconBadge(this, Icons.Type.CHAT, Palette.RED, Palette.WHITE, 28));
+        message = Ui.text(this, "", 14, Palette.INK, false);
+        message.setTypeface(Ui.medium());
+        LinearLayout.LayoutParams messageParams = Ui.weighted(1);
+        messageParams.setMarginStart(Ui.dp(this, 10));
+        advice.addView(message, messageParams);
+        advice.setVisibility(View.GONE);
+        card.addView(Ui.top(this, advice, 10));
+
+        // Four slots in one row: picture, slot and name, so the whole home fits on one phone screen.
         outfitGrid = Ui.column(this);
-        for (int row = 0; row < 2; row++) {
-            LinearLayout line = Ui.row(this);
-            for (int col = 0; col < 2; col++) {
-                int index = row * 2 + col;
-                LinearLayout cell = Ui.column(this);
-                cell.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, 12)));
-                cell.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-                cell.addView(Ui.text(this, Clothes.slotLabel(Clothes.SLOTS[index]), 11, Palette.MUTED, false));
-                outfitNames[index] = Ui.text(this, "—", 16, Palette.INK, true);
-                cell.addView(outfitNames[index]);
-                outfitTags[index] = Ui.text(this, "", 11, Palette.MUTED, false);
-                cell.addView(outfitTags[index]);
-                LinearLayout.LayoutParams params = Ui.weighted(1);
-                if (col == 1) {
-                    params.setMarginStart(Ui.dp(this, 8));
-                }
-                line.addView(cell, params);
+        LinearLayout line = Ui.row(this);
+        line.setGravity(Gravity.TOP);
+        for (int index = 0; index < Clothes.SLOTS.length; index++) {
+            LinearLayout cell = Ui.column(this);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, 14)));
+            cell.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8));
+            ImageView image = new ImageView(this);
+            image.setBackground(Ui.round(Palette.WHITE, Ui.dp(this, 10)));
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            int pad = Ui.dp(this, 4);
+            image.setPadding(pad, pad, pad, pad);
+            image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            outfitImages[index] = image;
+            cell.addView(image, Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
+            TextView slotLabel = Ui.caption(this, Clothes.slotLabel(Clothes.SLOTS[index]));
+            slotLabel.setGravity(Gravity.CENTER);
+            cell.addView(Ui.top(this, slotLabel, 4));
+            outfitNames[index] = Ui.text(this, "—", 13, Palette.INK, true);
+            outfitNames[index].setGravity(Gravity.CENTER);
+            outfitNames[index].setMaxLines(1);
+            outfitNames[index].setEllipsize(android.text.TextUtils.TruncateAt.END);
+            cell.addView(outfitNames[index]);
+            LinearLayout.LayoutParams params = Ui.weighted(1);
+            params.height = LinearLayout.LayoutParams.MATCH_PARENT;
+            if (index > 0) {
+                params.setMarginStart(Ui.dp(this, 6));
             }
-            outfitGrid.addView(Ui.top(this, line, row == 0 ? 0 : 8));
+            line.addView(cell, params);
         }
-        card.addView(Ui.top(this, outfitGrid, 12));
+        outfitGrid.addView(line);
+        card.addView(Ui.top(this, outfitGrid, 10));
         emptyOutfit = Ui.text(this, "지금은 계산할 수 있는 센서 값이 없어 추천이 없어요. 근처 센서에서 수집하면 바로 계산해요.",
                 14, Palette.MUTED, false);
-        emptyOutfit.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, 12)));
-        emptyOutfit.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+        emptyOutfit.setBackground(Ui.round(Palette.SURFACE, Ui.dp(this, Ui.R_BLOCK)));
+        emptyOutfit.setPadding(Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16), Ui.dp(this, 16));
+        emptyOutfit.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.SIGNAL, Palette.MUTED, 20), null, null, null);
+        emptyOutfit.setCompoundDrawablePadding(Ui.dp(this, 12));
+        emptyOutfit.setGravity(Gravity.CENTER_VERTICAL);
         emptyOutfit.setVisibility(View.GONE);
         card.addView(Ui.top(this, emptyOutfit, 12));
 
-        message = Ui.text(this, "", 13, Palette.DARK_RED, false);
-        card.addView(Ui.top(this, message, 12));
-
         LinearLayout feedbackHeader = Ui.row(this);
-        feedbackHeader.addView(Ui.text(this, "오늘 옷차림 어땠어요?", 14, Palette.INK, true), Ui.weighted(1));
-        feedbackReward = Ui.text(this, "+20P", 12, Palette.RED, true);
+        feedbackHeader.addView(Ui.sectionTitle(this, "오늘 옷차림 어땠어요?"), Ui.weighted(1));
+        feedbackReward = Ui.chip(this, "+20P", Palette.RED, Palette.RED_TINT);
         feedbackReward.setCompoundDrawablePadding(Ui.dp(this, 4));
         feedbackHeader.addView(feedbackReward);
-        card.addView(Ui.top(this, feedbackHeader, 16));
-        LinearLayout feedbackRow = Ui.row(this);
+        card.addView(Ui.top(this, feedbackHeader, 20));
+        LinearLayout feedbackRow = Ui.segmentTrack(this);
         for (int i = 0; i < FEELS.length; i++) {
             String feelCode = FEELS[i];
-            Button button = Ui.button(this, FEEL_LABELS[i], Palette.WHITE, Palette.INK, 40);
-            button.setTextSize(13);
-            button.setTypeface(Typeface.DEFAULT);
+            Button button = Ui.segment(this, FEEL_LABELS[i]);
             button.setOnClickListener(view -> sendFeedback(feelCode));
             feedbackButtons[i] = button;
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(this, 40), 1f);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
             if (i > 0) {
-                params.setMarginStart(Ui.dp(this, 6));
+                params.setMarginStart(Ui.dp(this, 4));
             }
             feedbackRow.addView(button, params);
         }
         card.addView(Ui.top(this, feedbackRow, 8));
-        feedbackNote = Ui.text(this, "", 12, Palette.MUTED, false);
+        feedbackNote = Ui.caption(this, "");
         feedbackNote.setVisibility(View.GONE);
         card.addView(Ui.top(this, feedbackNote, 6));
 
-        SpannableStringBuilder link = new SpannableStringBuilder("추위·더위를 많이 탄다면 ");
-        int start = link.length();
-        link.append("맞춤 요청 보내기 ›");
-        link.setSpan(new ForegroundColorSpan(Palette.RED), start, link.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        link.setSpan(new StyleSpan(Typeface.BOLD), start, link.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        TextView request = Ui.text(this, link, 12, Palette.MUTED, false);
-        request.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+        LinearLayout request = Ui.row(this);
+        request.setMinimumHeight(Ui.dp(this, 56));
+        request.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
+        request.setBackground(Ui.pressable(Ui.outlined(Palette.WHITE, Palette.LINE, Math.max(1, Ui.dp(this, 1)),
+                Ui.dp(this, Ui.R_BLOCK))));
+        request.addView(Ui.iconBadge(this, Icons.Type.SNOW, Palette.RED, Palette.RED_TINT, 36));
+        LinearLayout requestTexts = Ui.column(this);
+        requestTexts.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 8), 0);
+        requestTexts.addView(Ui.text(this, "맞춤 요청 보내기", 15, Palette.INK, true));
+        requestTexts.addView(Ui.caption(this, "추위·더위를 많이 탄다면 체감 기온 보정을 요청해요"));
+        request.addView(requestTexts, Ui.weighted(1));
+        request.addView(Ui.chevron(this, Palette.MUTED));
+        request.setContentDescription("맞춤 요청 보내기, 추위·더위를 많이 탄다면");
         request.setOnClickListener(view -> startActivity(new Intent(this, RequestActivity.class)));
-        card.addView(Ui.top(this, request, 4));
+        card.addView(Ui.top(this, request, 16));
+
+        // Today's collect points (A3), so the home still points to collecting now that the button lives
+        // on the map. Tapping it opens the map, where the nearby sensors carry the collect button.
+        todayCollect = Ui.row(this);
+        todayCollect.setMinimumHeight(Ui.dp(this, 56));
+        todayCollect.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
+        todayCollect.setBackground(Ui.pressable(Ui.outlined(Palette.WHITE, Palette.LINE, Math.max(1, Ui.dp(this, 1)),
+                Ui.dp(this, Ui.R_BLOCK))));
+        todayCollect.addView(Ui.iconBadge(this, Icons.Type.PIN, Palette.RED, Palette.RED_TINT, 36));
+        LinearLayout collectTexts = Ui.column(this);
+        collectTexts.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 10), 0);
+        LinearLayout collectTitle = Ui.row(this);
+        collectTitle.addView(Ui.text(this, "오늘 수집 적립", 15, Palette.INK, true), Ui.weighted(1));
+        todayCollectValue = Ui.reading(this, "", 15, Palette.INK);
+        collectTitle.addView(todayCollectValue);
+        collectTexts.addView(collectTitle);
+        todayCollectBar = new ProgressLine(this);
+        collectTexts.addView(todayCollectBar, Ui.lp(Ui.MATCH, Ui.dp(this, 6)));
+        Ui.top(this, todayCollectBar, 6);
+        todayCollect.addView(collectTexts, Ui.weighted(1));
+        todayCollect.addView(Ui.chevron(this, Palette.MUTED));
+        todayCollect.setOnClickListener(view -> BottomTabs.open(this, BottomTabs.Tab.MAP));
+        todayCollect.setVisibility(View.GONE);
+        card.addView(Ui.top(this, todayCollect, 10));
 
         card.addView(Ui.filler(this));
-        collect = Ui.primary(this, "근처 센서에서 수집하기 · +100P");
-        collect.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.SIGNAL, Palette.WHITE, 18), null, null, null);
-        collect.setCompoundDrawablePadding(Ui.dp(this, 6));
-        collect.setOnClickListener(view -> startActivity(MainActivity.intent(this, MainActivity.SCREEN_COLLECT)));
-        collect.setVisibility(View.GONE);
-        card.addView(Ui.top(this, collect, 12));
-        collectHint = Ui.text(this, "", 12, Palette.MUTED, false);
-        collectHint.setGravity(Gravity.CENTER);
-        collectHint.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
-        card.addView(Ui.top(this, collectHint, 4));
     }
 
     private void refresh() {
@@ -258,14 +322,13 @@ public final class HomeActivity extends Activity {
         date.setText(KoreanTime.date(Instant.now()));
         location = DeviceLocation.lastKnown(this);
         load(token);
-        if (location == null && !locationRequested && DeviceLocation.hasPrecisePermission(this)) {
-            locationRequested = true;
+        if (location == null && DeviceLocation.hasPrecisePermission(this) && locationLookup.tryStart()) {
             DeviceLocation.requestCurrent(this, found -> {
+                // Allow the next onResume to ask again when this lookup failed.
+                locationLookup.finish();
                 if (found != null) {
                     location = found;
                     load(Session.token(this));
-                } else {
-                    renderCollect();
                 }
             });
         }
@@ -282,7 +345,7 @@ public final class HomeActivity extends Activity {
             try {
                 sensors = api.getMap(token);
             } catch (IOException | JSONException e) {
-                sensors = null; // The home still works without the map; the collect button stays hidden.
+                sensors = null; // The home still works without the map; only the delay note is skipped.
             }
             return new JSONObject[]{profile, recommended, sensors};
         }, result -> {
@@ -299,11 +362,13 @@ public final class HomeActivity extends Activity {
             Ui.status(status, null);
             render();
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             if (current != generation) {
                 return;
             }
             Ui.status(status, ErrorText.forError(error));
-            renderCollect();
         });
     }
 
@@ -339,7 +404,7 @@ public final class HomeActivity extends Activity {
             band.setVisibility(View.GONE);
         } else {
             band.setVisibility(View.VISIBLE);
-            band.setText(Bands.label(bandCode));
+            band.setText(Bands.range(bandCode)); // the range alone; the B1~B6 code means nothing to users
             band.setTextColor(Bands.color(bandCode));
         }
 
@@ -347,7 +412,8 @@ public final class HomeActivity extends Activity {
         JSONArray outfit = Json.array(recommendation, "outfit");
         for (int i = 0; i < Clothes.SLOTS.length; i++) {
             outfitNames[i].setText("없음");
-            outfitTags[i].setText("");
+            outfitNames[i].setTextColor(Palette.MUTED);
+            outfitImages[i].setImageDrawable(Icons.of(this, Icons.Type.SHIRT, Palette.LIGHT_GRAY, 24));
         }
         for (int i = 0; i < outfit.length(); i++) {
             JSONObject item = outfit.optJSONObject(i);
@@ -361,7 +427,11 @@ public final class HomeActivity extends Activity {
                     String name = Json.str(item, "name");
                     Clothes.Item known = Clothes.find(itemId);
                     outfitNames[s].setText(name != null ? name : known != null ? known.name : itemId);
-                    outfitTags[s].setText(item.optBoolean("owned") ? "옷장에 있음" : "옷장에 없음");
+                    outfitNames[s].setTextColor(Palette.INK);
+                    Bitmap thumbnail = AssetImages.thumbnail(this, itemId);
+                    if (thumbnail != null) {
+                        outfitImages[s].setImageBitmap(thumbnail);
+                    }
                     wearing.put(slot, itemId);
                 }
             }
@@ -371,10 +441,16 @@ public final class HomeActivity extends Activity {
         emptyOutfit.setVisibility(none ? View.VISIBLE : View.GONE);
         String advice = Json.str(recommendation, "message");
         message.setText(advice == null ? "" : advice);
-        message.setVisibility(none || advice == null || advice.isEmpty() ? View.GONE : View.VISIBLE);
+        this.advice.setVisibility(none || advice == null || advice.isEmpty() ? View.GONE : View.VISIBLE);
 
         renderFeedback();
-        renderCollect();
+        renderTodayCollect();
+        if (!arrived) {
+            arrived = true;
+            Ui.arrive(feel, 0);
+            Ui.arrive(breakdown, 80);
+            Ui.arrive(frame.card, 80);
+        }
     }
 
     private String sourceLine(JSONObject src, boolean none) {
@@ -405,6 +481,20 @@ public final class HomeActivity extends Activity {
         return line.toString();
     }
 
+    private void renderTodayCollect() {
+        if (me == null) {
+            todayCollect.setVisibility(View.GONE);
+            return;
+        }
+        int earned = me.optInt("today_collect_points");
+        int cap = me.optInt("daily_cap", 300);
+        todayCollectValue.setText(earned + " / " + Format.points(cap));
+        todayCollectBar.setSegments(cap > 0 && cap % 100 == 0 ? Math.min(10, cap / 100) : 1);
+        todayCollectBar.setFraction(cap <= 0 ? 0 : earned / (float) cap);
+        todayCollect.setContentDescription("오늘 수집 적립 " + earned + " / " + Format.points(cap) + ", 지도에서 수집하기");
+        todayCollect.setVisibility(View.VISIBLE);
+    }
+
     private void renderFeedback() {
         if (me == null) {
             return;
@@ -417,17 +507,19 @@ public final class HomeActivity extends Activity {
             Button button = feedbackButtons[i];
             boolean picked = done && FEELS[i].equals(chosen);
             boolean enabled = !none && !done && !sending;
-            button.setBackground(Ui.pressable(picked
-                    ? Ui.outlined(Palette.RED_TINT, Palette.RED, Ui.dp(this, 2), Ui.dp(this, 999))
-                    : Ui.outlined(Palette.WHITE, 0xFFD5DAD9, Ui.dp(this, 1), Ui.dp(this, 999))));
-            button.setTextColor(picked ? Palette.RED : Palette.INK);
-            button.setTypeface(picked ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            Ui.segmentState(this, button, picked);
+            if (picked) {
+                button.setTextColor(Palette.RED);
+            } else if (!enabled) {
+                button.setTextColor(Palette.MUTED);
+            }
             button.setEnabled(enabled);
             button.setAlpha(enabled || picked ? 1f : 0.5f);
         }
         if (done) {
             feedbackReward.setText("+20P 받음");
             feedbackReward.setTextColor(Palette.OK_TEXT);
+            feedbackReward.setBackground(Ui.round(Palette.OK_BG, Ui.dp(this, 999)));
             feedbackReward.setCompoundDrawablesRelative(
                     Icons.of(this, Icons.Type.CHECK, Palette.OK_TEXT, 14), null, null, null);
             feedbackNote.setText("오늘 피드백을 보냈어요 · 피드백은 하루 1번");
@@ -435,6 +527,7 @@ public final class HomeActivity extends Activity {
         } else {
             feedbackReward.setText("+20P");
             feedbackReward.setTextColor(Palette.RED);
+            feedbackReward.setBackground(Ui.round(Palette.RED_TINT, Ui.dp(this, 999)));
             feedbackReward.setCompoundDrawablesRelative(null, null, null, null);
             feedbackNote.setText(none ? "센서 값이 없어 지금은 피드백을 보낼 수 없어요" : "");
             feedbackNote.setVisibility(none ? View.VISIBLE : View.GONE);
@@ -454,10 +547,12 @@ public final class HomeActivity extends Activity {
                 .put("feel", feelCode).put("band", bandCode).put("feel_temp_c", feelTemp)), result -> {
             sending = false;
             storage.edit().putString(FEEDBACK_DAY, KoreanTime.today()).putString(FEEDBACK_FEEL, feelCode).apply();
-            Toast.makeText(this, "피드백을 반영했어요 · +" + result.optInt("points_earned", 20) + "P",
-                    Toast.LENGTH_SHORT).show();
+            frame.notice("피드백을 반영했어요 · +" + result.optInt("points_earned", 20) + "P", 0);
             load(token);
         }, error -> {
+            if (Session.restartIfUnauthorized(this, error)) {
+                return;
+            }
             sending = false;
             if ("FEEDBACK_ALREADY_DONE".equals(ErrorText.code(error))) {
                 try {
@@ -469,72 +564,5 @@ public final class HomeActivity extends Activity {
             Ui.status(status, ErrorText.forError(error));
             renderFeedback();
         });
-    }
-
-    private void renderCollect() {
-        boolean pending = new CollectionUpload(storage, api).hasPending();
-        boolean capReached = me != null && me.optInt("daily_cap", 300) > 0
-                && me.optInt("today_collect_points") >= me.optInt("daily_cap", 300);
-        String label = pending ? "수집 업로드 다시 시도"
-                : capReached ? "근처 센서에서 수집하기 · 오늘 적립 완료" : "근처 센서에서 수집하기 · +100P";
-        collect.setText(label);
-        collectHint.setOnClickListener(null);
-        collectHint.setClickable(false);
-
-        String hint = null;
-        boolean show;
-        if (Session.isMockServer() || pending) {
-            show = true;
-        } else if (!DeviceLocation.hasPrecisePermission(this)) {
-            show = false;
-            hint = "정확한 위치를 허용하면 근처 센서를 찾아 수집 버튼을 보여 드려요 ›";
-            collectHint.setOnClickListener(view -> requestPermissions(new String[]{
-                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION},
-                    LOCATION_REQUEST));
-        } else if (!DeviceLocation.servicesOn(this)) {
-            show = false;
-            hint = "위치 서비스를 켜면 근처 센서를 찾을 수 있어요";
-        } else if (location == null) {
-            show = false;
-            hint = "현재 위치를 확인하지 못해 수집 버튼을 숨겼어요";
-        } else if (map == null) {
-            show = false;
-            hint = "센서 위치를 불러오지 못해 수집 버튼을 숨겼어요";
-        } else {
-            double nearest = NearbySensors.nearestM(location.getLatitude(), location.getLongitude(), sensors(map));
-            show = NearbySensors.isNearby(nearest);
-            if (!show) {
-                hint = Math.round(NearbySensors.RADIUS_M) + "m 안에 센서가 없어요 · 지도에서 센서 위치 보기 ›";
-                collectHint.setOnClickListener(view -> BottomTabs.open(this, BottomTabs.Tab.MAP));
-            }
-        }
-        collect.setVisibility(show ? View.VISIBLE : View.GONE);
-        collectHint.setText(hint == null ? "" : hint);
-        collectHint.setVisibility(hint == null ? View.GONE : View.VISIBLE);
-    }
-
-    private static double[][] sensors(JSONObject map) {
-        JSONArray list = Json.array(map, "sensors");
-        double[][] coordinates = new double[list.length()][];
-        int count = 0;
-        for (int i = 0; i < list.length(); i++) {
-            JSONObject sensor = list.optJSONObject(i);
-            Double lat = Json.num(sensor, "lat");
-            Double lng = Json.num(sensor, "lng");
-            if (lat != null && lng != null) {
-                coordinates[count++] = new double[]{lat, lng};
-            }
-        }
-        double[][] valid = new double[count][];
-        System.arraycopy(coordinates, 0, valid, 0, count);
-        return valid;
-    }
-
-    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == LOCATION_REQUEST) {
-            locationRequested = false;
-            refresh();
-        }
     }
 }

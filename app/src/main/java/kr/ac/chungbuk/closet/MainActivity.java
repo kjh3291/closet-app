@@ -15,7 +15,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import kr.ac.chungbuk.closet.api.ClosetApi;
 import kr.ac.chungbuk.closet.ble.BleScanner;
@@ -54,6 +53,8 @@ public final class MainActivity extends Activity {
     public static final String SCREEN_SETUP = "setup";
     public static final String SCREEN_SETTINGS = "settings";
     public static final String SCREEN_COLLECT = "collect";
+    /** With SCREEN_COLLECT: start collecting at once, as if 수집하기 was pressed (from the map). */
+    public static final String EXTRA_START_COLLECT = "kr.ac.chungbuk.closet.START_COLLECT";
     private static final int BLE_PERMISSION_REQUEST = 1;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
 
@@ -68,6 +69,7 @@ public final class MainActivity extends Activity {
     private Button settingsButton;
     private boolean scanning;
     private boolean busy;
+    private boolean startAfterPermission;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -81,6 +83,10 @@ public final class MainActivity extends Activity {
             showProfile(true);
         } else if (SCREEN_COLLECT.equals(screen)) {
             showCollect("");
+            if (savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_START_COLLECT, false)) {
+                startAfterPermission = !uploads.hasPending() && !hasBlePermissions();
+                collectOrRetry();
+            }
         } else if (SCREEN_SETUP.equals(screen) || !storage.contains("styles")) {
             showProfile(false);
         } else {
@@ -100,13 +106,15 @@ public final class MainActivity extends Activity {
 
     private void startScreen(String title) {
         ScreenFrame frame = ScreenFrame.install(this, null, 120, false);
-        frame.heroContent.addView(Ui.heroText(this, title, 24, true));
+        frame.heroContent.addView(Ui.heroTitle(this, title));
         screen = frame.card;
     }
 
     private TextView text(String value, int size) {
-        TextView view = Ui.text(this, value, size, Palette.INK, size >= 20);
-        screen.addView(Ui.top(this, view, 12));
+        boolean title = size >= 20;
+        TextView view = Ui.text(this, value, title ? size : 15, title ? Palette.INK : Palette.MUTED, title);
+        view.setLineSpacing(0, 1.4f);
+        screen.addView(Ui.top(this, view, screen.getChildCount() == 0 ? 0 : 20));
         return view;
     }
 
@@ -120,20 +128,19 @@ public final class MainActivity extends Activity {
 
     private Button addButton(Button button, Runnable action) {
         button.setOnClickListener(view -> action.run());
-        screen.addView(Ui.top(this, button, 8));
+        screen.addView(Ui.top(this, button, 10));
         return button;
     }
 
     private EditText decimalInput(String label) {
         EditText input = new EditText(this);
-        input.setBackground(Ui.outlined(Palette.WHITE, Palette.LINE, Ui.dp(this, 1), Ui.dp(this, 12)));
-        input.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        Ui.field(this, input);
         input.setContentDescription(label);
         input.setHint(label);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setSaveEnabled(false);
-        screen.addView(input);
+        screen.addView(Ui.top(this, input, 10));
         return input;
     }
 
@@ -249,9 +256,10 @@ public final class MainActivity extends Activity {
             String name = names[style.ordinal()];
             Button button = styleButtons[style.ordinal()];
             button.setText(rank > 0 ? rank + "순위 · " + name : name);
-            button.setBackground(Ui.pressable(rank > 0 ? Ui.round(Palette.RED, Ui.dp(this, 12))
-                    : Ui.outlined(Palette.WHITE, Palette.LINE, Ui.dp(this, 1), Ui.dp(this, 12))));
-            button.setTextColor(rank > 0 ? Palette.WHITE : Palette.INK);
+            button.setBackground(Ui.pressable(rank > 0
+                    ? Ui.outlined(Palette.RED_TINT, Palette.RED, Ui.dp(this, 2), Ui.dp(this, Ui.R_BUTTON))
+                    : Ui.outlined(Palette.SURFACE, Palette.SURFACE, Ui.dp(this, 2), Ui.dp(this, Ui.R_BUTTON))));
+            button.setTextColor(rank > 0 ? Palette.RED : Palette.INK);
             button.setEnabled(rank > 0 || selected.size() < 3);
         }
     }
@@ -272,7 +280,7 @@ public final class MainActivity extends Activity {
                     throw new IOException("Could not persist the completed setup");
                 }
                 onScreen(() -> {
-                    Toast.makeText(this, "설정을 저장했어요.", Toast.LENGTH_SHORT).show();
+                    HomeActivity.noticeOnOpen("설정을 저장했어요.");
                     openHome();
                 });
             } catch (IOException | JSONException e) {
@@ -296,6 +304,10 @@ public final class MainActivity extends Activity {
             demoButton = secondaryButton("테스트 센서로 수집", this::collectFixture);
         }
         settingsButton = secondaryButton("설정", () -> showProfile(true));
+        if (getIntent().getBooleanExtra(EXTRA_START_COLLECT, false)) {
+            // Opened from the map to collect: settings live under the home gear, not here.
+            settingsButton.setVisibility(View.GONE);
+        }
         updateCollectButtons();
     }
 
@@ -432,6 +444,10 @@ public final class MainActivity extends Activity {
             status.setText(hasBlePermissions()
                     ? "수집 권한을 허용했어요."
                     : "기기 설정에서 주변 기기와 정확한 위치 권한을 허용해 주세요.");
+            if (startAfterPermission && hasBlePermissions() && scanButton != null) {
+                collectOrRetry();
+            }
+            startAfterPermission = false;
         }
     }
 

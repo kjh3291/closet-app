@@ -1,5 +1,10 @@
 <resources>
     <style name="Theme.Closet" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
+        <!-- CBNU Red for the system parts drawn by the theme (text cursor, selection handles, focus). -->
+        <item name="android:colorPrimary">#B72654</item>
+        <item name="android:colorAccent">#B72654</item>
+        <item name="android:colorControlActivated">#B72654</item>
+        <item name="android:textColorHighlight">#33B72654</item>
     </style>
 </resources>

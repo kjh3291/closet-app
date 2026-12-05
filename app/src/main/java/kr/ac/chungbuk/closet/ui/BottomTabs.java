@@ -45,23 +45,34 @@ public final class BottomTabs {
         container.setBackgroundColor(Palette.WHITE);
         container.addView(Ui.divider(activity));
         LinearLayout bar = Ui.row(activity);
-        container.addView(bar, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(activity, 64)));
+        bar.setPadding(Ui.dp(activity, 8), 0, Ui.dp(activity, 8), 0);
+        container.addView(bar, new LinearLayout.LayoutParams(Ui.MATCH, Ui.dp(activity, 68)));
         for (Tab tab : Tab.values()) {
             boolean active = tab == selected;
             int color = active ? Palette.RED : Palette.TAB_IDLE;
             LinearLayout item = Ui.column(activity);
             item.setGravity(Gravity.CENTER);
-            item.setBackground(Ui.pressable(Ui.round(Palette.WHITE, 0)));
+            item.setBackground(Ui.pressable(Ui.round(Palette.WHITE, Ui.dp(activity, 16))));
+            // Selected tab: the icon sits on a pale red pill, so the choice reads without relying on color alone.
             ImageView icon = new ImageView(activity);
+            icon.setScaleType(ImageView.ScaleType.CENTER);
             icon.setImageDrawable(Icons.of(activity, tab.icon, color, 22));
-            item.addView(icon, new LinearLayout.LayoutParams(Ui.dp(activity, 22), Ui.dp(activity, 22)));
-            TextView label = Ui.text(activity, tab.label, 11, color, active);
-            label.setPadding(0, Ui.dp(activity, 3), 0, 0);
+            icon.setBackground(active ? Ui.round(Palette.RED_TINT, Ui.dp(activity, 999)) : null);
+            icon.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            item.addView(icon, new LinearLayout.LayoutParams(Ui.dp(activity, 56), Ui.dp(activity, 30)));
+            TextView label = Ui.text(activity, tab.label, 12, color, active);
+            if (!active) {
+                label.setTypeface(Ui.medium());
+            }
+            label.setIncludeFontPadding(false);
+            label.setPadding(0, Ui.dp(activity, 4), 0, 0);
+            label.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             item.addView(label, new LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
             item.setContentDescription(active ? tab.label + ", 선택됨" : tab.label);
             item.setSelected(active);
             item.setOnClickListener(view -> open(activity, tab));
-            bar.addView(item, new LinearLayout.LayoutParams(0, Ui.MATCH, 1f));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(activity, 60), 1f);
+            bar.addView(item, params);
         }
         return container;
     }
