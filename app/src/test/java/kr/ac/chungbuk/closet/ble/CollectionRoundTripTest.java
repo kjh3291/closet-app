@@ -155,6 +155,24 @@ public class CollectionRoundTripTest {
         assertFalse(upload().hasPending());
     }
 
+    @Test public void newPacketDoesNotResendOrReplaceAnOlderPendingCollection() throws Exception {
+        temporaryError = true;
+        CollectionUpload upload = upload();
+        assertThrows(ClosetApi.ApiFailure.class, () -> upload.send("token", advertisement(), null));
+        String pending = stored.get(PENDING);
+        SensorPacket otherSensor = new SensorPacket("S7", null, 10, 400, Instant.now(), -65);
+
+        temporaryError = false;
+        assertThrows(CollectionUpload.PendingCollectionException.class,
+                () -> upload.send("token", otherSensor, null));
+        assertEquals(1, a6Bodies.size());
+        assertEquals(pending, stored.get(PENDING));
+
+        upload.send("token", null, null);
+        assertEquals(a6Bodies.get(0), a6Bodies.get(1));
+        assertFalse(upload.hasPending());
+    }
+
     @Test(timeout = 6500) public void slowStreamingResponseKeepsOriginalPayloadForRetry() throws Exception {
         slowReply = true;
         CollectionUpload upload = upload();

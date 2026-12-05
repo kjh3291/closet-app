@@ -36,13 +36,23 @@ public final class CollectionUpload {
         return storage.contains(PENDING);
     }
 
+    public static final class PendingCollectionException extends IOException {
+        public PendingCollectionException() {
+            super("A collection is already pending");
+        }
+    }
+
+    /** Send a new packet, or pass null to retry the exact saved request. */
     public CollectResult send(String token, SensorPacket sensor, LabUpload.Transport lab)
             throws JSONException, IOException, InterruptedException {
         String pending = storage.getString(PENDING, null);
         JSONObject envelope;
         FutureTask<LabUpload.Result> labTask = null;
         if (pending != null) {
-            // The server accepts older pending bodies. Replay the original UUID and exact bytes.
+            if (sensor != null) {
+                throw new PendingCollectionException();
+            }
+            // Replay the exact body so a request already stored by the server can be recognized.
             envelope = new JSONObject(pending);
         } else {
             if (sensor == null) {

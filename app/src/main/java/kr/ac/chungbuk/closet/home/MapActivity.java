@@ -129,7 +129,7 @@ public final class MapActivity extends Activity {
         retry.setMinHeight(Ui.dp(this, 48));
         retry.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         retry.setBackground(Ui.pressable(Ui.round(Palette.RED_TINT, Ui.dp(this, 12))));
-        retry.setOnClickListener(view -> openCollect());
+        retry.setOnClickListener(view -> startActivity(MainActivity.retryCollectionIntent(this)));
         retry.setVisibility(View.GONE);
         card.addView(Ui.top(this, retry, 8));
 
@@ -150,7 +150,11 @@ public final class MapActivity extends Activity {
         card.addView(Ui.top(this, list, 0));
 
         collect = Ui.primary(this, "근처 센서에서 수집하기 · +100P");
-        collect.setOnClickListener(view -> openCollect());
+        collect.setOnClickListener(view -> {
+            if (selectedId != null && collectable.contains(selectedId)) {
+                startActivity(MainActivity.collectSensorIntent(this, selectedId));
+            }
+        });
     }
 
     @Override protected void onPause() {
@@ -161,6 +165,7 @@ public final class MapActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         location = DeviceLocation.lastKnown(this);
+        updatePendingRetry();
         collect.removeCallbacks(tick);
         collect.post(tick);
         String token = Session.token(this);
@@ -195,12 +200,6 @@ public final class MapActivity extends Activity {
             locationFailed = false;
             onResume();
         }
-    }
-
-    /** Starts the scan (or the pending resend) right away; U4 only shows progress and hands over to U5. */
-    private void openCollect() {
-        startActivity(MainActivity.intent(this, MainActivity.SCREEN_COLLECT)
-                .putExtra(MainActivity.EXTRA_START_COLLECT, true));
     }
 
     private View legendItem(String text, int color) {
@@ -319,8 +318,7 @@ public final class MapActivity extends Activity {
      */
     private void markCollectable(List<SensorMapView.Sensor> sorted) {
         collectable.clear();
-        boolean pending = new CollectionUpload(Session.storage(this), Session.api()).hasPending();
-        retry.setVisibility(pending ? View.VISIBLE : View.GONE);
+        boolean pending = updatePendingRetry();
         collectHint.setOnClickListener(null);
         collectHint.setClickable(false);
         String hint = null;
@@ -335,7 +333,9 @@ public final class MapActivity extends Activity {
         if (collectable.isEmpty() && Session.isMockServer() && !sorted.isEmpty()) {
             collectable.add(sorted.get(0).id);
         }
-        if (sorted.isEmpty()) {
+        if (pending) {
+            hint = "새로 수집하려면 보류 중인 업로드를 먼저 다시 시도해 주세요";
+        } else if (sorted.isEmpty()) {
             hint = null;
         } else if (!collectable.isEmpty()) {
             hint = "수집 가능한 센서를 누르면 수집 버튼이 나와요";
@@ -366,6 +366,15 @@ public final class MapActivity extends Activity {
         collectHint.setVisibility(hint == null ? View.GONE : View.VISIBLE);
     }
 
+    private boolean updatePendingRetry() {
+        boolean pending = new CollectionUpload(Session.storage(this), Session.api()).hasPending();
+        retry.setVisibility(pending ? View.VISIBLE : View.GONE);
+        if (pending) {
+            detachCollect();
+        }
+        return pending;
+    }
+
     /** Marker or row tapped: show its detail and, for a collectable sensor, the collect button under its row. */
     private void select(SensorMapView.Sensor sensor) {
         showDetail(sensor);
@@ -375,7 +384,7 @@ public final class MapActivity extends Activity {
 
     private void placeCollect(SensorMapView.Sensor sensor, boolean reveal) {
         View row = rows.get(sensor.id);
-        if (row == null || !collectable.contains(sensor.id)) {
+        if (row == null || !collectable.contains(sensor.id) || retry.getVisibility() == View.VISIBLE) {
             detachCollect();
             return;
         }
