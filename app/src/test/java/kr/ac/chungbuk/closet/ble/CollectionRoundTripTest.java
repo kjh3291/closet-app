@@ -49,6 +49,7 @@ public class CollectionRoundTripTest {
     private String baseUrl;
     private volatile boolean slowReply;
     private volatile boolean temporaryError;
+    private volatile boolean unauthorized;
 
     @Before public void startServer() throws IOException {
         server = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
@@ -92,7 +93,9 @@ public class CollectionRoundTripTest {
                 return;
             }
             a6Bodies.add(new String(body, StandardCharsets.UTF_8));
-            if (temporaryError) {
+            if (unauthorized) {
+                reply(output, "401 Unauthorized", "{\"error\":{\"code\":\"UNAUTHORIZED\"}}", false);
+            } else if (temporaryError) {
                 reply(output, "503 Service Unavailable", "{\"error\":{\"code\":\"INTERNAL\"}}", false);
             } else {
                 reply(output, "201 Created", SUCCESS, slowReply);
@@ -158,6 +161,17 @@ public class CollectionRoundTripTest {
         assertThrows(SocketTimeoutException.class, () -> upload.send("token", advertisement(), null));
         assertTrue(upload.hasPending());
         assertEquals(a6Bodies.get(0), new JSONObject(stored.get(PENDING)).getString("request"));
+    }
+
+    /** The old account is gone, so its collection is dropped: the new account collects again. */
+    @Test public void unauthorizedDropsThePendingCollection() {
+        unauthorized = true;
+        CollectionUpload upload = upload();
+        ClosetApi.ApiFailure failure = assertThrows(ClosetApi.ApiFailure.class,
+                () -> upload.send("token", advertisement(), null));
+        assertEquals(401, failure.status);
+        assertEquals(1, a6Bodies.size());
+        assertFalse(upload.hasPending());
     }
 
     private static SensorPacket advertisement() {

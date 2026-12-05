@@ -8,6 +8,7 @@ import android.widget.Toast;
 import kr.ac.chungbuk.closet.BuildConfig;
 import kr.ac.chungbuk.closet.MainActivity;
 import kr.ac.chungbuk.closet.api.ClosetApi;
+import kr.ac.chungbuk.closet.collect.CollectionUpload;
 
 /** Same storage and token as MainActivity: one SharedPreferences file per API server. */
 public final class Session {
@@ -35,8 +36,9 @@ public final class Session {
 
     /**
      * A 401 means the stored token no longer matches an account on this server (for example after the
-     * server data was reset). Waiting or retrying cannot fix that, so drop the token and the pending
-     * A12·A14 request ids and start again from the setup screen, which signs up a new anonymous account.
+     * server data was reset). Waiting or retrying cannot fix that, so drop the token and every pending
+     * request (see {@link #forgetAccount}) and start again from the setup screen, which signs up a new
+     * anonymous account.
      *
      * @return true when the screen was closed and the caller should stop handling the error
      */
@@ -44,14 +46,24 @@ public final class Session {
         if (!ErrorText.isUnauthorized(error)) {
             return false;
         }
-        storage(activity).edit()
-                .remove("token")
-                .remove(PendingRequestId.REDEMPTION)
-                .remove(PendingRequestId.CUSTOM_REQUEST)
-                .commit();
+        forgetAccount(storage(activity));
         Toast.makeText(activity, "계정 정보를 찾지 못해 시작 설정부터 다시 시작해요", Toast.LENGTH_LONG).show();
         activity.startActivity(MainActivity.intent(activity, MainActivity.SCREEN_SETUP));
         activity.finish();
         return true;
+    }
+
+    /**
+     * Drops the token and the requests that belong to the old account: A12·A14 request ids and the
+     * unfinished A6 collection. A new account collects again, because resending the old A6 after
+     * 10 minutes would only fail with 400 STALE_PACKET.
+     */
+    public static boolean forgetAccount(SharedPreferences storage) {
+        return storage.edit()
+                .remove("token")
+                .remove(PendingRequestId.REDEMPTION)
+                .remove(PendingRequestId.CUSTOM_REQUEST)
+                .remove(CollectionUpload.PENDING)
+                .commit();
     }
 }

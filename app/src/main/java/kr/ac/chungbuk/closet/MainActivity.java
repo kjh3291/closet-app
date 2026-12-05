@@ -31,6 +31,7 @@ import kr.ac.chungbuk.closet.onboarding.ProfileInput;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput.Style;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
+import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
@@ -231,7 +232,11 @@ public final class MainActivity extends Activity {
                     current.setText(getString(R.string.profile_summary, bmiLabel, bmi, feedback, request));
                 });
             } catch (IOException | JSONException | IllegalArgumentException e) {
-                onScreen(() -> current.setText(messageFor(e)));
+                onScreen(() -> {
+                    if (!Session.restartIfUnauthorized(this, e)) {
+                        current.setText(messageFor(e));
+                    }
+                });
             }
         });
     }
@@ -268,19 +273,33 @@ public final class MainActivity extends Activity {
         NETWORK.execute(() -> {
             try {
                 String token = storage.getString("token", "");
-                if (token.isEmpty()) {
-                    token = api.createUser().getString("token");
-                    if (token.isEmpty() || !storage.edit().putString("token", token).commit()) {
-                        throw new IOException("Could not persist the anonymous session");
-                    }
+                boolean stored = !token.isEmpty();
+                if (!stored) {
+                    token = signUp();
                 }
-                api.updateProfile(token, request);
+                boolean renewed = false;
+                try {
+                    api.updateProfile(token, request);
+                } catch (ClosetApi.ApiFailure e) {
+                    if (e.status != 401 || !stored) {
+                        throw e;
+                    }
+                    // The stored account is gone from the server. The user is already on this screen, so
+                    // save the same input under a new anonymous account (once) instead of reopening it.
+                    if (!Session.forgetAccount(storage)) {
+                        throw new IOException("Could not drop the old session");
+                    }
+                    token = signUp();
+                    api.updateProfile(token, request);
+                    renewed = true;
+                }
                 if (!storage.edit().putString("styles", styles.toString())
                         .putString("bmi_band", request.getString("bmi_band")).commit()) {
                     throw new IOException("Could not persist the completed setup");
                 }
+                String notice = renewed ? "계정을 새로 만들어 설정을 저장했어요." : "설정을 저장했어요.";
                 onScreen(() -> {
-                    HomeActivity.noticeOnOpen("설정을 저장했어요.");
+                    HomeActivity.noticeOnOpen(notice);
                     openHome();
                 });
             } catch (IOException | JSONException e) {
@@ -293,6 +312,15 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    /** A1: a new anonymous account. The token is committed before it is used. */
+    private String signUp() throws IOException, JSONException {
+        String token = api.createUser().getString("token");
+        if (token.isEmpty() || !storage.edit().putString("token", token).commit()) {
+            throw new IOException("Could not persist the anonymous session");
+        }
+        return token;
     }
 
     private void showCollect(String message) {
@@ -391,6 +419,9 @@ public final class MainActivity extends Activity {
                 }
                 onScreen(() -> {
                     busy = false;
+                    if (Session.restartIfUnauthorized(this, e)) {
+                        return;
+                    }
                     status.setText(messageFor(e));
                     updateCollectButtons();
                 });
