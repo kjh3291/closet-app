@@ -33,6 +33,7 @@ import kr.ac.chungbuk.closet.ui.KoreanTime;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
+import kr.ac.chungbuk.closet.ui.Sheet;
 import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
@@ -256,8 +257,9 @@ public final class HomeActivity extends Activity {
         LinearLayout feedbackRow = Ui.segmentTrack(this);
         for (int i = 0; i < FEELS.length; i++) {
             String feelCode = FEELS[i];
-            Button button = Ui.segment(this, FEEL_LABELS[i]);
-            button.setOnClickListener(view -> sendFeedback(feelCode));
+            String feelLabel = FEEL_LABELS[i];
+            Button button = Ui.segment(this, feelLabel);
+            button.setOnClickListener(view -> confirmFeedback(feelCode, feelLabel));
             feedbackButtons[i] = button;
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
             if (i > 0) {
@@ -532,6 +534,22 @@ public final class HomeActivity extends Activity {
             feedbackNote.setText(none ? "센서 값이 없어 지금은 피드백을 보낼 수 없어요" : "");
             feedbackNote.setVisibility(none ? View.VISIBLE : View.GONE);
         }
+    }
+
+    /** 피드백은 하루 한 번이고 보내면 바로 보정에 반영되므로, 잘못 누른 경우를 막으려고 한 번 더 묻는다 */
+    private void confirmFeedback(String feelCode, String feelLabel) {
+        if (recommendation == null || noRecommendation() || sending) {
+            return;
+        }
+        Sheet.confirm(this, feedbackConfirmTitle(feelLabel), FEEDBACK_CONFIRM_MESSAGE,
+                "다시 고를게요", "보내기", () -> sendFeedback(feelCode)).show();
+    }
+
+    static final String FEEDBACK_CONFIRM_MESSAGE =
+            "피드백은 하루에 한 번만 보낼 수 있어요. 보내면 다음 추천부터 체감 기온에 반영돼요.";
+
+    static String feedbackConfirmTitle(String feelLabel) {
+        return "'" + feelLabel + "'로 보낼까요?";
     }
 
     private void sendFeedback(String feelCode) {
