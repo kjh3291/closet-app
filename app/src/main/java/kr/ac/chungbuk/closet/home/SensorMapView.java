@@ -96,6 +96,8 @@ public final class SensorMapView extends View {
     private boolean dragging;
     private boolean pinched;
     private boolean resyncDrag;
+    /** An up-down drag on the unzoomed map belongs to the page, so the map ignores it. */
+    private boolean leftToPage;
     private long lastTapAt;
     private float lastTapX;
     private float lastTapY;
@@ -709,6 +711,7 @@ public final class SensorMapView extends View {
                 dragging = false;
                 pinched = false;
                 resyncDrag = false;
+                leftToPage = false;
                 // Zoomed in, every drag moves the map; otherwise an up-down drag still scrolls the page.
                 if (moved()) {
                     getParent().requestDisallowInterceptTouchEvent(true);
@@ -730,7 +733,15 @@ public final class SensorMapView extends View {
                     lastY = y;
                     return true;
                 }
+                if (leftToPage) {
+                    return true;
+                }
                 if (!dragging && Math.hypot(x - downX, y - downY) > touchSlop) {
+                    if (!moved() && Math.abs(y - downY) > Math.abs(x - downX)) {
+                        // Not zoomed in: a mostly vertical drag is a page scroll, not a pan.
+                        leftToPage = true;
+                        return true;
+                    }
                     dragging = true;
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
@@ -741,7 +752,7 @@ public final class SensorMapView extends View {
                 lastY = y;
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!dragging && !pinched) {
+                if (!dragging && !pinched && !leftToPage) {
                     tap(x, y, event.getEventTime());
                 }
                 performClick();
