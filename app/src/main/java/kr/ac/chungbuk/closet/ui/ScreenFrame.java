@@ -27,16 +27,20 @@ public final class ScreenFrame {
     public final LinearLayout card;
     public final ScrollView scroll;
     private final Activity activity;
+    private final FrameLayout hero;
     private final ImageView heroImage;
     private final boolean photo;
     /** Holds the scrolling page; bottom bars and notices float over its lower edge. */
     private final FrameLayout body;
     private TextView notice;
     private final Runnable hideNotice = this::hideNotice;
+    /** White cover with a spinner over the card while the first data loads. */
+    private FrameLayout loadingCover;
 
-    private ScreenFrame(Activity activity, FrameLayout heroContent, LinearLayout card, ScrollView scroll,
-                        ImageView heroImage, boolean photo, FrameLayout body) {
+    private ScreenFrame(Activity activity, FrameLayout hero, FrameLayout heroContent, LinearLayout card,
+                        ScrollView scroll, ImageView heroImage, boolean photo, FrameLayout body) {
         this.activity = activity;
+        this.hero = hero;
         this.body = body;
         this.heroContent = heroContent;
         this.card = card;
@@ -112,6 +116,26 @@ public final class ScreenFrame {
         activity.setContentView(root);
         drawBehindSystemBars(activity);
 
+        // The hero is heroDp tall below the status bar, or taller when its content needs more room (a larger
+        // system font size or a narrow screen), so big readings such as the point balance are not cut off.
+        int[] statusTopNow = {0};
+        int[] contentNeeds = {0};
+        Runnable sizeHero = () -> {
+            int height = Math.max(heroHeight + statusTopNow[0], contentNeeds[0]);
+            LinearLayout.LayoutParams heroParams = (LinearLayout.LayoutParams) hero.getLayoutParams();
+            if (heroParams.height != height) {
+                heroParams.height = height;
+                hero.setLayoutParams(heroParams);
+            }
+        };
+        content.addOnLayoutChangeListener((view, left, top2, right, bottom2, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int needs = naturalHeight(content);
+            if (needs != contentNeeds[0]) {
+                contentNeeds[0] = needs;
+                content.post(sizeHero);
+            }
+        });
+
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int statusTop;
             int navBottom;
@@ -127,11 +151,8 @@ public final class ScreenFrame {
                 navBottom = 0;
                 keyboard = legacyBottom(insets);
             }
-            LinearLayout.LayoutParams heroParams = (LinearLayout.LayoutParams) hero.getLayoutParams();
-            if (heroParams.height != heroHeight + statusTop) {
-                heroParams.height = heroHeight + statusTop;
-                hero.setLayoutParams(heroParams);
-            }
+            statusTopNow[0] = statusTop;
+            sizeHero.run();
             content.setPadding(side, top + statusTop, side, bottom);
             if (tabs != null) {
                 tabs.setPadding(0, 0, 0, navBottom);
@@ -143,9 +164,91 @@ public final class ScreenFrame {
             return insets;
         });
 
-        ScreenFrame frame = new ScreenFrame(activity, content, card, scroll, image, photo, body);
+        ScreenFrame frame = new ScreenFrame(activity, hero, content, card, scroll, image, photo, body);
         frame.refreshBackground();
         return frame;
+    }
+
+    /**
+     * Height the hero content takes when nothing limits it: its tallest child plus the padding. Children
+     * that fill the hero (a weighted avatar) count only their fixed parts, so the hero never shrinks below
+     * heroDp because of them.
+     */
+    static int naturalHeight(FrameLayout content) {
+        int width = content.getWidth() - content.getPaddingLeft() - content.getPaddingRight();
+        if (width <= 0) {
+            return 0;
+        }
+        int tallest = 0;
+        for (int i = 0; i < content.getChildCount(); i++) {
+            View child = content.getChildAt(i);
+            if (child.getVisibility() == View.GONE) {
+                continue;
+            }
+            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) child.getLayoutParams();
+            int childWidth = params.width >= 0 ? params.width
+                    : Math.max(0, width - params.leftMargin - params.rightMargin);
+            child.measure(View.MeasureSpec.makeMeasureSpec(childWidth, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int height = params.height >= 0 ? params.height : child.getMeasuredHeight();
+            tallest = Math.max(tallest, height + params.topMargin + params.bottomMargin);
+        }
+        // Measuring for the check changed the children's measured sizes; lay them out again with the real ones.
+        content.requestLayout();
+        return tallest + content.getPaddingTop() + content.getPaddingBottom();
+    }
+
+    /**
+     * Covers the card with a spinner until the screen's first data arrives, so a half-filled card is not
+     * shown. Call {@link #hideLoading()} when the data (or an error to show) is in place.
+     */
+    public void showLoading() {
+        if (loadingCover == null) {
+            loadingCover = new FrameLayout(activity);
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(Palette.WHITE);
+            float radius = Ui.dp(activity, 24);
+            background.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
+            loadingCover.setBackground(background);
+            loadingCover.setClickable(true); // the half-built card underneath cannot be pressed
+            loadingCover.setContentDescription("불러오는 중");
+            loadingCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            View spinner = Ui.spinner(activity, Palette.RED);
+            FrameLayout.LayoutParams spinnerParams = new FrameLayout.LayoutParams(
+                    Ui.dp(activity, 36), Ui.dp(activity, 36), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            spinnerParams.topMargin = Ui.dp(activity, 64);
+            loadingCover.addView(spinner, spinnerParams);
+            body.addView(loadingCover, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
+            hero.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> placeLoadingCover());
+            scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> placeLoadingCover());
+        }
+        loadingCover.animate().cancel();
+        loadingCover.setAlpha(1f);
+        loadingCover.setVisibility(View.VISIBLE);
+        placeLoadingCover();
+    }
+
+    /** Fades the loading cover out. Does nothing when it is not shown. */
+    public void hideLoading() {
+        if (loadingCover == null || loadingCover.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        loadingCover.animate().cancel();
+        loadingCover.animate().alpha(0f).setDuration(160)
+                .withEndAction(() -> loadingCover.setVisibility(View.GONE)).start();
+    }
+
+    /** Keeps the cover over the card: from where the card overlaps the hero down to the bottom. */
+    private void placeLoadingCover() {
+        if (loadingCover == null) {
+            return;
+        }
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) loadingCover.getLayoutParams();
+        int top = Math.max(0, hero.getBottom() - Ui.dp(activity, 24) - scroll.getScrollY());
+        if (params.topMargin != top) {
+            params.topMargin = top;
+            loadingCover.setLayoutParams(params);
+        }
     }
 
     /** Reloads the hero illustration after the background choice changes. */

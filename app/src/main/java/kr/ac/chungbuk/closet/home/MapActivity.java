@@ -23,6 +23,7 @@ import kr.ac.chungbuk.closet.ui.Icons;
 import kr.ac.chungbuk.closet.ui.Json;
 import kr.ac.chungbuk.closet.ui.KoreanTime;
 import kr.ac.chungbuk.closet.ui.Palette;
+import kr.ac.chungbuk.closet.ui.ScreenCache;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Ui;
@@ -69,9 +70,11 @@ public final class MapActivity extends Activity {
         }
     };
 
+    private ScreenFrame frame;
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        ScreenFrame frame = ScreenFrame.install(this, BottomTabs.Tab.MAP, 150, false);
+        frame = ScreenFrame.install(this, BottomTabs.Tab.MAP, 150, false);
         LinearLayout hero = Ui.column(this);
         hero.addView(Ui.heroTitle(this, "센서 지도"));
         subtitle = Ui.heroSub(this, "센서 상태를 불러오는 중…");
@@ -167,6 +170,7 @@ public final class MapActivity extends Activity {
         Async.run(this, () -> Session.api().getMap(token), this::render,
                 error -> {
                     if (!Session.restartIfUnauthorized(this, error)) {
+                        frame.hideLoading();
                         Ui.status(status, ErrorText.forError(error));
                     }
                 });
@@ -214,8 +218,21 @@ public final class MapActivity extends Activity {
         return item;
     }
 
+    /** Runs after onCreate built the views: back on this tab, show the last map at once (onResume refreshes). */
+    @Override protected void onPostCreate(Bundle savedInstanceState) {
+        super.onPostCreate(savedInstanceState);
+        JSONObject last = ScreenCache.get(this, ScreenCache.MAP, JSONObject.class);
+        if (last != null) {
+            render(last);
+        } else {
+            frame.showLoading();
+        }
+    }
+
     private void render(JSONObject map) {
         lastMap = map;
+        ScreenCache.put(this, ScreenCache.MAP, map);
+        frame.hideLoading();
         Ui.status(status, null);
         Instant synced = KoreanTime.parse(Json.str(map, "synced_at"));
         boolean delayed = map.optBoolean("delayed");
