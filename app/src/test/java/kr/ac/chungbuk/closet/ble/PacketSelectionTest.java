@@ -45,6 +45,23 @@ public class PacketSelectionTest {
         assertSame(newer, PacketSelection.select(Arrays.asList(older, newer), NOW).packet);
     }
 
+    @Test public void selectedSensorWinsOverStrongerNearbySensor() {
+        SensorPacket selected = packet(-74, 0, 10, 400);
+        SensorPacket nearby = new SensorPacket("S15", null, 11, 400, NOW, -42);
+        assertSame(selected, PacketSelection.select(Arrays.asList(nearby, selected), NOW, "S12").packet);
+        assertSame(nearby, PacketSelection.select(Arrays.asList(nearby, selected), NOW).packet);
+    }
+
+    @Test public void unavailableSelectedSensorDoesNotFallBackToAnotherSensor() {
+        SensorPacket nearby = new SensorPacket("S15", null, 11, 400, NOW, -42);
+        assertEquals(PacketSelection.Error.NO_SENSOR,
+                PacketSelection.select(Collections.singletonList(nearby), NOW, "S12").error);
+        assertEquals(PacketSelection.Error.WEAK_SIGNAL, PacketSelection.select(
+                Arrays.asList(nearby, packet(-81, 0, 10, 400)), NOW, "S12").error);
+        assertEquals(PacketSelection.Error.STALE_PACKET, PacketSelection.select(
+                Arrays.asList(nearby, packet(-50, -601, 10, 400)), NOW, "S12").error);
+    }
+
     @Test public void reportsInvalidCandidates() {
         assertEquals(PacketSelection.Error.NO_SENSOR,
                 PacketSelection.select(Collections.emptyList(), NOW).error);
