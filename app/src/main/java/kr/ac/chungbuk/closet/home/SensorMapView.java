@@ -18,7 +18,9 @@ import java.util.List;
 
 /**
  * Draws sensor coordinates directly (no map SDK or key in the app). Markers show the temperature and are
- * colored by A5 state: FRESH, STALE, NO_DATA. Tap a marker to select it.
+ * colored by A5 state: FRESH, STALE, NO_DATA. Tap a marker to select it. Behind them, in pale colors, the
+ * campus buildings and roads from {@link CampusMap} use the same projection, and the user's location shows
+ * the {@link NearbySensors#RADIUS_M} collection range.
  */
 public final class SensorMapView extends View {
     public static final class Sensor {
@@ -64,9 +66,25 @@ public final class SensorMapView extends View {
     private Sensor selected;
     private OnSelect listener;
     private double metersPerPixel = 1;
+    // Projection set by project(): screen x = width / 2 + (lng - centerLng) * xPerDegree, likewise for y.
+    private double centerLat;
+    private double centerLng;
+    private double xPerDegree;
+    private double yPerDegree;
+
+    private final CampusMap campus;
+    private final Path[] campusPaths = new Path[CampusMap.BUILDING + 1];
+    private final Paint[] campusPaints = new Paint[CampusMap.BUILDING + 1];
+    private final Paint buildingEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint campusLabel = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint campusHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint credit = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint creditHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final List<RectF> labelBoxes = new ArrayList<>();
 
     private final Paint background = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint range = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint marker = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint markerText = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -103,7 +121,49 @@ public final class SensorMapView extends View {
         scale.setColor(Palette.MUTED);
         scale.setStrokeWidth(Ui.dp(context, 2));
         scale.setTextSize(Ui.dp(context, 10));
+        range.setColor(0xFF1F6FA8);
+        range.setStrokeWidth(Math.max(1, Ui.dp(context, 1)));
+
+        campus = CampusMap.load(context);
+        int[] colors = new int[CampusMap.BUILDING + 1];
+        colors[CampusMap.GREEN] = 0xFFE4EBD9;
+        colors[CampusMap.WATER] = 0xFFD8E5EE;
+        colors[CampusMap.ROAD_MAIN] = 0xFFFFFFFF;
+        colors[CampusMap.ROAD_STREET] = 0xFFFFFFFF;
+        colors[CampusMap.ROAD_SERVICE] = 0xFFFBFAF7;
+        colors[CampusMap.BUILDING] = 0xFFE4DFD5;
+        for (int kind = 0; kind < campusPaths.length; kind++) {
+            campusPaths[kind] = new Path();
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(colors[kind]);
+            if (isRoad(kind)) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+            }
+            campusPaints[kind] = paint;
+        }
+        buildingEdge.setStyle(Paint.Style.STROKE);
+        buildingEdge.setStrokeWidth(Math.max(1, Ui.dp(context, 0.5f)));
+        buildingEdge.setColor(0xFFD7D1C5);
+        campusLabel.setColor(0xFF8F897F);
+        campusLabel.setTextSize(Ui.dp(context, 10));
+        campusLabel.setTextAlign(Paint.Align.CENTER);
+        campusHalo.set(campusLabel);
+        campusHalo.setStyle(Paint.Style.STROKE);
+        campusHalo.setStrokeWidth(Ui.dp(context, 3));
+        campusHalo.setColor(0xE6F3F1EC);
+        credit.set(campusLabel);
+        credit.setTextSize(Ui.dp(context, 9));
+        credit.setTextAlign(Paint.Align.RIGHT);
+        creditHalo.set(campusHalo);
+        creditHalo.setTextSize(credit.getTextSize());
+        creditHalo.setTextAlign(Paint.Align.RIGHT);
         setContentDescription("센서 지도");
+    }
+
+    private static boolean isRoad(int kind) {
+        return kind == CampusMap.ROAD_MAIN || kind == CampusMap.ROAD_STREET || kind == CampusMap.ROAD_SERVICE;
     }
 
     public void setSensors(List<Sensor> values, Double latitude, Double longitude) {
@@ -182,23 +242,65 @@ public final class SensorMapView extends View {
                 maxLng = Math.max(maxLng, userLng);
             }
         }
-        double centerLat = (minLat + maxLat) / 2;
-        double centerLng = (minLng + maxLng) / 2;
+        centerLat = (minLat + maxLat) / 2;
+        centerLng = (minLng + maxLng) / 2;
         double cos = Math.cos(Math.toRadians(centerLat));
         double spanX = Math.max(MIN_SPAN_M, (maxLng - minLng) * METERS_PER_DEGREE_LNG * cos);
         double spanY = Math.max(MIN_SPAN_M, (maxLat - minLat) * METERS_PER_DEGREE_LAT);
         float pad = Ui.dp(getContext(), 36);
         double pixelsPerMeter = Math.min((width - 2 * pad) / spanX, (height - 2 * pad) / spanY);
         metersPerPixel = 1 / pixelsPerMeter;
+        xPerDegree = METERS_PER_DEGREE_LNG * cos * pixelsPerMeter;
+        yPerDegree = METERS_PER_DEGREE_LAT * pixelsPerMeter;
         for (int i = 0; i < count; i++) {
             Sensor sensor = sensors.get(i);
-            xs[i] = (float) (width / 2.0 + (sensor.lng - centerLng) * METERS_PER_DEGREE_LNG * cos * pixelsPerMeter);
-            ys[i] = (float) (height / 2.0 - (sensor.lat - centerLat) * METERS_PER_DEGREE_LAT * pixelsPerMeter);
+            xs[i] = x(sensor.lng);
+            ys[i] = y(sensor.lat);
         }
         if (userLat != null && userLng != null) {
-            userX = (float) (width / 2.0 + (userLng - centerLng) * METERS_PER_DEGREE_LNG * cos * pixelsPerMeter);
-            userY = (float) (height / 2.0 - (userLat - centerLat) * METERS_PER_DEGREE_LAT * pixelsPerMeter);
+            userX = x(userLng);
+            userY = y(userLat);
         }
+        projectCampus(pixelsPerMeter);
+    }
+
+    private float x(double lng) {
+        return (float) (getWidth() / 2.0 + (lng - centerLng) * xPerDegree);
+    }
+
+    private float y(double lat) {
+        return (float) (getHeight() / 2.0 - (lat - centerLat) * yPerDegree);
+    }
+
+    /** Rebuilds the campus paths in screen pixels with the projection project() just set. */
+    private void projectCampus(double pixelsPerMeter) {
+        for (Path path : campusPaths) {
+            path.reset();
+        }
+        if (campus == null) {
+            return;
+        }
+        for (CampusMap.Shape shape : campus.shapes) {
+            Path path = campusPaths[shape.kind];
+            double[] p = shape.points;
+            path.moveTo(x(p[1]), y(p[0]));
+            for (int i = 2; i < p.length; i += 2) {
+                path.lineTo(x(p[i + 1]), y(p[i]));
+            }
+            if (!isRoad(shape.kind)) {
+                path.close();
+            }
+        }
+        // Road widths follow the zoom in meters, but stay visible when zoomed out and thin when zoomed in.
+        float min = Ui.dp(getContext(), 1);
+        float max = Ui.dp(getContext(), 14);
+        campusPaints[CampusMap.ROAD_MAIN].setStrokeWidth(clamp((float) (10 * pixelsPerMeter), min * 2, max));
+        campusPaints[CampusMap.ROAD_STREET].setStrokeWidth(clamp((float) (6 * pixelsPerMeter), min * 1.5f, max));
+        campusPaints[CampusMap.ROAD_SERVICE].setStrokeWidth(clamp((float) (4 * pixelsPerMeter), min, max));
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     static int stateColor(String state) {
@@ -212,15 +314,33 @@ public final class SensorMapView extends View {
         canvas.save();
         canvas.clipPath(frame);
         canvas.drawPath(frame, background);
-        float step = Ui.dp(getContext(), 48);
-        for (float x = step; x < getWidth(); x += step) {
-            canvas.drawLine(x, 0, x, getHeight(), grid);
-        }
-        for (float y = step; y < getHeight(); y += step) {
-            canvas.drawLine(0, y, getWidth(), y, grid);
+        boolean drawn = campus != null && !sensors.isEmpty();
+        if (drawn) {
+            drawCampus(canvas);
+        } else {
+            float step = Ui.dp(getContext(), 48);
+            for (float x = step; x < getWidth(); x += step) {
+                canvas.drawLine(x, 0, x, getHeight(), grid);
+            }
+            for (float y = step; y < getHeight(); y += step) {
+                canvas.drawLine(0, y, getWidth(), y, grid);
+            }
         }
         drawScale(canvas);
+        if (drawn) {
+            drawCredit(canvas);
+        }
 
+        if (userLat != null && userLng != null && !sensors.isEmpty()) {
+            // Sensors within this circle can be collected (A6 checks the same distance).
+            float radius = (float) (NearbySensors.RADIUS_M / metersPerPixel);
+            range.setStyle(Paint.Style.FILL);
+            range.setAlpha(20);
+            canvas.drawCircle(userX, userY, radius, range);
+            range.setStyle(Paint.Style.STROKE);
+            range.setAlpha(110);
+            canvas.drawCircle(userX, userY, radius, range);
+        }
         if (userLat != null && userLng != null && userX >= 0 && userX <= getWidth()
                 && userY >= 0 && userY <= getHeight()) {
             user.setAlpha(60);
@@ -280,6 +400,57 @@ public final class SensorMapView extends View {
         }
         canvas.restore();
         canvas.drawPath(frame, border);
+    }
+
+    private void drawCampus(Canvas canvas) {
+        canvas.drawPath(campusPaths[CampusMap.GREEN], campusPaints[CampusMap.GREEN]);
+        canvas.drawPath(campusPaths[CampusMap.WATER], campusPaints[CampusMap.WATER]);
+        canvas.drawPath(campusPaths[CampusMap.ROAD_SERVICE], campusPaints[CampusMap.ROAD_SERVICE]);
+        canvas.drawPath(campusPaths[CampusMap.ROAD_STREET], campusPaints[CampusMap.ROAD_STREET]);
+        canvas.drawPath(campusPaths[CampusMap.ROAD_MAIN], campusPaints[CampusMap.ROAD_MAIN]);
+        canvas.drawPath(campusPaths[CampusMap.BUILDING], campusPaints[CampusMap.BUILDING]);
+        canvas.drawPath(campusPaths[CampusMap.BUILDING], buildingEdge);
+        // Main building names, skipping any that would be cut off at the edge or cover a sensor's tag and
+        // name (drawn later, on top) or another building name.
+        labelBoxes.clear();
+        float half = Ui.dp(getContext(), 7);
+        float gap = Ui.dp(getContext(), 4);
+        float sensorHalf = Ui.dp(getContext(), 56);
+        float dot = Ui.dp(getContext(), 6);
+        for (int i = 0; i < Math.min(sensors.size(), xs.length); i++) {
+            labelBoxes.add(new RectF(xs[i] - sensorHalf, ys[i] - tagHeight - dot,
+                    xs[i] + sensorHalf, ys[i] + dot + Ui.dp(getContext(), 18)));
+        }
+        for (CampusMap.Label item : campus.labels) {
+            float lx = x(item.lng);
+            float ly = y(item.lat);
+            float halfWidth = campusLabel.measureText(item.name) / 2;
+            RectF box = new RectF(lx - halfWidth - gap, ly - half - gap, lx + halfWidth + gap, ly + half + gap);
+            if (box.left < 0 || box.right > getWidth() || box.top < 0 || box.bottom > getHeight()) {
+                continue;
+            }
+            boolean clear = true;
+            for (RectF other : labelBoxes) {
+                if (RectF.intersects(box, other)) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (!clear) {
+                continue;
+            }
+            labelBoxes.add(box);
+            float baseline = ly - (campusLabel.descent() + campusLabel.ascent()) / 2;
+            canvas.drawText(item.name, lx, baseline, campusHalo);
+            canvas.drawText(item.name, lx, baseline, campusLabel);
+        }
+    }
+
+    private void drawCredit(Canvas canvas) {
+        float right = getWidth() - Ui.dp(getContext(), 10);
+        float bottom = getHeight() - Ui.dp(getContext(), 8);
+        canvas.drawText(CampusMap.CREDIT, right, bottom, creditHalo);
+        canvas.drawText(CampusMap.CREDIT, right, bottom, credit);
     }
 
     private void drawName(Canvas canvas, int i, float dot) {
