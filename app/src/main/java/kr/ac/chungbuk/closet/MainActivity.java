@@ -59,7 +59,8 @@ public final class MainActivity extends Activity {
     public static final String SCREEN_COLLECT = "collect";
     private static final String EXTRA_TARGET_SENSOR = "kr.ac.chungbuk.closet.TARGET_SENSOR";
     private static final String EXTRA_RETRY_COLLECTION = "kr.ac.chungbuk.closet.RETRY_COLLECTION";
-    private static final String EXTRA_NOTICE = "kr.ac.chungbuk.closet.NOTICE";
+    /** Set only by our own logout; the text is fixed here so another app opening this screen cannot inject one. */
+    private static final String EXTRA_LOGGED_OUT = "kr.ac.chungbuk.closet.LOGGED_OUT";
     private static final String STATE_START_AFTER_PERMISSION = "start_after_ble_permission";
     private static final int BLE_PERMISSION_REQUEST = 1;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
@@ -104,10 +105,9 @@ public final class MainActivity extends Activity {
             }
         } else if (SCREEN_SETUP.equals(screen) || !storage.contains("styles")) {
             showProfile(false);
-            CharSequence notice = getIntent().getCharSequenceExtra(EXTRA_NOTICE);
-            if (notice != null && savedInstanceState == null) {
+            if (getIntent().getBooleanExtra(EXTRA_LOGGED_OUT, false) && savedInstanceState == null) {
                 ScreenFrame shown = frame;
-                shown.card.post(() -> shown.notice(notice, 0));
+                shown.card.post(() -> shown.notice("로그아웃했어요.", 0));
             }
         } else {
             openHome();
@@ -321,7 +321,7 @@ public final class MainActivity extends Activity {
             status.setText("로그아웃하지 못했어요. 다시 시도해 주세요.");
             return;
         }
-        startActivity(intent(this, SCREEN_SETUP).putExtra(EXTRA_NOTICE, "로그아웃했어요.")
+        startActivity(intent(this, SCREEN_SETUP).putExtra(EXTRA_LOGGED_OUT, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         finish();
     }
