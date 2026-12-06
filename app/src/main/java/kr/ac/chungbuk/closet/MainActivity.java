@@ -1,0 +1,594 @@
+package kr.ac.chungbuk.closet;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.SharedPreferences;
+import android.location.LocationManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import kr.ac.chungbuk.closet.api.ClosetApi;
+import kr.ac.chungbuk.closet.ble.BleScanner;
+import kr.ac.chungbuk.closet.ble.FixturePacket;
+import kr.ac.chungbuk.closet.ble.LabUpload;
+import kr.ac.chungbuk.closet.ble.PacketSelection;
+import kr.ac.chungbuk.closet.ble.SensorIntegration;
+import kr.ac.chungbuk.closet.ble.SensorPacket;
+import kr.ac.chungbuk.closet.collect.CollectResult;
+import kr.ac.chungbuk.closet.collect.CollectResultActivity;
+import kr.ac.chungbuk.closet.collect.CollectionUpload;
+import kr.ac.chungbuk.closet.home.HomeActivity;
+import kr.ac.chungbuk.closet.onboarding.ProfileInput;
+import kr.ac.chungbuk.closet.onboarding.ProfileInput.Style;
+import kr.ac.chungbuk.closet.ui.Palette;
+import kr.ac.chungbuk.closet.ui.ScreenFrame;
+import kr.ac.chungbuk.closet.ui.Session;
+import kr.ac.chungbuk.closet.ui.Ui;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    /** Which screen to open: U1 setup, U10 settings or U4 collect. Without it, saved users go home. */
+    public static final String EXTRA_SCREEN = "kr.ac.chungbuk.closet.SCREEN";
+    public static final String SCREEN_SETUP = "setup";
+    public static final String SCREEN_SETTINGS = "settings";
+    public static final String SCREEN_COLLECT = "collect";
+    private static final String EXTRA_TARGET_SENSOR = "kr.ac.chungbuk.closet.TARGET_SENSOR";
+    private static final String EXTRA_RETRY_COLLECTION = "kr.ac.chungbuk.closet.RETRY_COLLECTION";
+    private static final String STATE_START_AFTER_PERMISSION = "start_after_ble_permission";
+    private static final int BLE_PERMISSION_REQUEST = 1;
+    private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
+
+    private SharedPreferences storage;
+    private ClosetApi api;
+    private BleScanner scanner;
+    private CollectionUpload uploads;
+    private LinearLayout screen;
+    private TextView status;
+    private Button scanButton;
+    private Button demoButton;
+    private Button settingsButton;
+    private TextView targetSensorLabel;
+    private boolean scanning;
+    private boolean busy;
+    private boolean startAfterPermission;
+    private String targetSensorId;
+    private boolean retryOnOpen;
+
+    @Override public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        storage = getSharedPreferences("closet-" + Integer.toHexString(BuildConfig.API_URL.hashCode()),
+                MODE_PRIVATE);
+        api = new ClosetApi(BuildConfig.API_URL);
+        uploads = new CollectionUpload(storage, api);
+        scanner = new BleScanner(this);
+        String screen = getIntent().getStringExtra(EXTRA_SCREEN);
+        if (SCREEN_SETTINGS.equals(screen)) {
+            showProfile(true);
+        } else if (SCREEN_COLLECT.equals(screen)) {
+            targetSensorId = getIntent().getStringExtra(EXTRA_TARGET_SENSOR);
+            retryOnOpen = getIntent().getBooleanExtra(EXTRA_RETRY_COLLECTION, false);
+            showCollect("");
+            if (savedInstanceState != null) {
+                startAfterPermission = savedInstanceState.getBoolean(STATE_START_AFTER_PERMISSION);
+            } else if (retryOnOpen) {
+                upload(null, null);
+            } else if (targetSensorId != null) {
+                startCollection();
+            }
+        } else if (SCREEN_SETUP.equals(screen) || !storage.contains("styles")) {
+            showProfile(false);
+        } else {
+            openHome();
+        }
+    }
+
+    public static Intent intent(Context context, String screen) {
+        return new Intent(context, MainActivity.class).putExtra(EXTRA_SCREEN, screen);
+    }
+
+    public static Intent collectSensorIntent(Context context, String sensorId) {
+        return intent(context, SCREEN_COLLECT).putExtra(EXTRA_TARGET_SENSOR, sensorId);
+    }
+
+    public static Intent retryCollectionIntent(Context context) {
+        return intent(context, SCREEN_COLLECT).putExtra(EXTRA_RETRY_COLLECTION, true);
+    }
+
+    private void openHome() {
+        startActivity(new Intent(this, HomeActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+
+    private void startScreen(String title) {
+        ScreenFrame frame = ScreenFrame.install(this, null, 120, false);
+        frame.heroContent.addView(Ui.heroTitle(this, title));
+        screen = frame.card;
+    }
+
+    private TextView text(String value, int size) {
+        boolean title = size >= 20;
+        TextView view = Ui.text(this, value, title ? size : 15, title ? Palette.INK : Palette.MUTED, title);
+        view.setLineSpacing(0, 1.4f);
+        screen.addView(Ui.top(this, view, screen.getChildCount() == 0 ? 0 : 20));
+        return view;
+    }
+
+    private Button button(String label, Runnable action) {
+        return addButton(Ui.primary(this, label), action);
+    }
+
+    private Button secondaryButton(String label, Runnable action) {
+        return addButton(Ui.secondary(this, label), action);
+    }
+
+    private Button addButton(Button button, Runnable action) {
+        button.setOnClickListener(view -> action.run());
+        screen.addView(Ui.top(this, button, 10));
+        return button;
+    }
+
+    private EditText decimalInput(String label) {
+        EditText input = new EditText(this);
+        Ui.field(this, input);
+        input.setContentDescription(label);
+        input.setHint(label);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setSaveEnabled(false);
+        screen.addView(Ui.top(this, input, 10));
+        return input;
+    }
+
+    private void showProfile(boolean editing) {
+        startScreen(editing ? "설정" : "시작 설정");
+        text("주변 센서를 찾으려면 블루투스와 정확한 위치 권한이 필요해요.", 16);
+        secondaryButton("수집 권한 확인", this::requestBlePermissions);
+        text("서버에는 체형 구간만 저장돼요.", 16);
+        ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
+        TextView current = null;
+        if (editing) {
+            current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
+            text("스타일만 바꾸려면 키와 체중을 비워 두세요.", 16);
+        }
+        EditText height = decimalInput("키 (cm)");
+        EditText weight = decimalInput("체중 (kg)");
+        text("선호 스타일을 우선순위대로 1~3개 선택해 주세요.", 16);
+        List<Style> selected = loadStyles();
+        Button[] styleButtons = new Button[Style.values().length];
+        for (Style style : Style.values()) {
+            styleButtons[style.ordinal()] = button("", () -> {
+                if (selected.contains(style)) {
+                    selected.remove(style);
+                } else if (selected.size() < 3) {
+                    selected.add(style);
+                }
+                updateStyleLabels(selected, styleButtons);
+            });
+        }
+        updateStyleLabels(selected, styleButtons);
+        status = text("", 16);
+        Button save = button("저장", () -> {});
+        Button back = editing ? secondaryButton("돌아가기", () -> {
+            if (SCREEN_SETTINGS.equals(getIntent().getStringExtra(EXTRA_SCREEN))) {
+                finish();
+            } else {
+                showCollect("");
+            }
+        }) : null;
+        save.setOnClickListener(view -> {
+            try {
+                if (selected.isEmpty()) {
+                    status.setText("선호 스타일을 1개 이상 선택해 주세요.");
+                    return;
+                }
+                ProfileInput.BmiBand band = savedBand[0];
+                String heightValue = height.getText().toString();
+                String weightValue = weight.getText().toString();
+                if (band == null || !heightValue.isEmpty() || !weightValue.isEmpty()) {
+                    band = ProfileInput.bmiBand(Double.parseDouble(heightValue), Double.parseDouble(weightValue));
+                }
+                JSONArray styles = new JSONArray();
+                for (Style style : selected) {
+                    styles.put(style.name());
+                }
+                JSONObject request = new JSONObject().put("bmi_band", band.name()).put("styles", styles);
+                save.setEnabled(false);
+                if (back != null) {
+                    back.setEnabled(false);
+                }
+                status.setText("저장하는 중…");
+                persistProfile(request, styles, save, back);
+            } catch (IllegalArgumentException e) {
+                status.setText("키와 체중에 양수를 입력해 주세요.");
+            } catch (JSONException e) {
+                status.setText("입력값을 저장할 수 없어요.");
+            }
+        });
+        if (current != null) {
+            save.setEnabled(false);
+            loadProfileSummary(current, savedBand, save, screen);
+        }
+    }
+
+    private ProfileInput.BmiBand loadBmiBand() {
+        String saved = storage.getString("bmi_band", "");
+        return saved.isEmpty() ? null : ProfileInput.BmiBand.valueOf(saved);
+    }
+
+    private void loadProfileSummary(TextView current, ProfileInput.BmiBand[] savedBand, Button save,
+                                    LinearLayout profileScreen) {
+        NETWORK.execute(() -> {
+            try {
+                JSONObject profile = api.getProfile(storage.getString("token", ""));
+                ProfileInput.BmiBand band = profile.isNull("bmi_band") ? null
+                        : ProfileInput.BmiBand.valueOf(profile.getString("bmi_band"));
+                double bmi = profile.getDouble("bmi_offset_c");
+                double feedback = profile.getDouble("feedback_offset_c");
+                double request = profile.getDouble("request_offset_c");
+                onScreen(() -> {
+                    if (screen != profileScreen) {
+                        return;
+                    }
+                    savedBand[0] = band;
+                    String bmiLabel = band == null ? "미설정" : band.name();
+                    current.setText(getString(R.string.profile_summary, bmiLabel, bmi, feedback, request));
+                    save.setEnabled(true);
+                });
+            } catch (IOException | JSONException | IllegalArgumentException e) {
+                onScreen(() -> {
+                    if (screen == profileScreen && !Session.restartIfUnauthorized(this, e)) {
+                        current.setText(messageFor(e));
+                        save.setEnabled(true);
+                    }
+                });
+            }
+        });
+    }
+
+    private List<Style> loadStyles() {
+        List<Style> styles = new ArrayList<>();
+        try {
+            JSONArray stored = new JSONArray(storage.getString("styles", "[]"));
+            for (int i = 0; i < stored.length(); i++) {
+                styles.add(Style.valueOf(stored.getString(i)));
+            }
+        } catch (JSONException | IllegalArgumentException ignored) {
+            styles.clear();
+        }
+        return styles;
+    }
+
+    private void updateStyleLabels(List<Style> selected, Button[] styleButtons) {
+        String[] names = {"캐주얼", "미니멀", "스트리트", "스포티"};
+        for (Style style : Style.values()) {
+            int rank = selected.indexOf(style) + 1;
+            String name = names[style.ordinal()];
+            Button button = styleButtons[style.ordinal()];
+            button.setText(rank > 0 ? rank + "순위 · " + name : name);
+            button.setBackground(Ui.pressable(rank > 0
+                    ? Ui.outlined(Palette.RED_TINT, Palette.RED, Ui.dp(this, 2), Ui.dp(this, Ui.R_BUTTON))
+                    : Ui.outlined(Palette.SURFACE, Palette.SURFACE, Ui.dp(this, 2), Ui.dp(this, Ui.R_BUTTON))));
+            button.setTextColor(rank > 0 ? Palette.RED : Palette.INK);
+            button.setEnabled(rank > 0 || selected.size() < 3);
+        }
+    }
+
+    private void persistProfile(JSONObject request, JSONArray styles, Button save, Button back) {
+        NETWORK.execute(() -> {
+            try {
+                String token = storage.getString("token", "");
+                boolean stored = !token.isEmpty();
+                if (!stored) {
+                    token = signUp();
+                }
+                boolean renewed = false;
+                try {
+                    api.updateProfile(token, request);
+                } catch (ClosetApi.ApiFailure e) {
+                    if (e.status != 401 || !stored) {
+                        throw e;
+                    }
+                    // The stored account is gone from the server. The user is already on this screen, so
+                    // save the same input under a new anonymous account (once) instead of reopening it.
+                    if (!Session.forgetAccount(storage)) {
+                        throw new IOException("Could not drop the old session");
+                    }
+                    token = signUp();
+                    api.updateProfile(token, request);
+                    renewed = true;
+                }
+                if (!storage.edit().putString("styles", styles.toString())
+                        .putString("bmi_band", request.getString("bmi_band")).commit()) {
+                    throw new IOException("Could not persist the completed setup");
+                }
+                String notice = renewed ? "계정을 새로 만들어 설정을 저장했어요." : "설정을 저장했어요.";
+                onScreen(() -> {
+                    HomeActivity.noticeOnOpen(notice);
+                    openHome();
+                });
+            } catch (IOException | JSONException e) {
+                onScreen(() -> {
+                    status.setText(messageFor(e));
+                    save.setEnabled(true);
+                    if (back != null) {
+                        back.setEnabled(true);
+                    }
+                });
+            }
+        });
+    }
+
+    /** A1: a new anonymous account. The token is committed before it is used. */
+    private String signUp() throws IOException, JSONException {
+        String token = api.createUser().getString("token");
+        if (token.isEmpty() || !storage.edit().putString("token", token).commit()) {
+            throw new IOException("Could not persist the anonymous session");
+        }
+        return token;
+    }
+
+    private void showCollect(String message) {
+        startScreen("센서 수집");
+        targetSensorLabel = targetSensorId == null ? null : text("수집할 센서 · " + targetSensorId, 16);
+        status = text(message, 16);
+        scanButton = button("수집하기", this::collectOrRetry);
+        demoButton = null;
+        if (!retryOnOpen && Session.isMockServer()) {
+            demoButton = secondaryButton("테스트 센서로 수집", this::collectFixture);
+        }
+        settingsButton = secondaryButton("설정", () -> showProfile(true));
+        if (targetSensorId != null || retryOnOpen) {
+            // Opened from the map to collect: settings live under the home gear, not here.
+            settingsButton.setVisibility(View.GONE);
+        }
+        updateCollectButtons();
+    }
+
+    private void updateCollectButtons() {
+        boolean pending = uploads.hasPending();
+        scanButton.setText(pending || retryOnOpen ? "업로드 다시 시도" : "수집하기");
+        scanButton.setEnabled(!scanning && !busy && (pending || !retryOnOpen));
+        if (targetSensorLabel != null) {
+            targetSensorLabel.setVisibility(pending ? View.GONE : View.VISIBLE);
+        }
+        settingsButton.setEnabled(!scanning && !busy);
+        if (demoButton != null) {
+            demoButton.setEnabled(!pending && !scanning && !busy);
+        }
+    }
+
+    private void collectOrRetry() {
+        if (uploads.hasPending()) {
+            upload(null, null);
+        } else {
+            startCollection();
+        }
+    }
+
+    private void startCollection() {
+        if (uploads.hasPending()) {
+            showPendingCollection();
+            return;
+        }
+        if (!hasBlePermissions()) {
+            startAfterPermission = targetSensorId != null;
+            requestBlePermissions();
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 31 && !isLocationEnabled()) {
+            status.setText(R.string.location_services_disabled);
+            return;
+        }
+        scanning = true;
+        updateCollectButtons();
+        scanner.start(SensorIntegration.DECODER, targetSensorId, new BleScanner.Listener() {
+            @Override public void onTick(int secondsRemaining) {
+                status.setText(getString(R.string.scan_countdown, secondsRemaining));
+            }
+
+            @Override public void onComplete(PacketSelection.Result result) {
+                scanning = false;
+                if (result.packet != null) {
+                    upload(result.packet, SensorIntegration.labTransport(MainActivity.this));
+                } else {
+                    status.setText(result.error == PacketSelection.Error.NO_SENSOR && targetSensorId != null
+                            ? "선택한 센서 " + targetSensorId + "의 신호를 찾지 못했어요."
+                            : messageForCode(result.error.name()));
+                    updateCollectButtons();
+                }
+            }
+
+            @Override public void onError(String message) {
+                scanning = false;
+                status.setText(message);
+                updateCollectButtons();
+            }
+        });
+    }
+
+    private void collectFixture() {
+        Instant now = Instant.now();
+        byte[] sample = ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
+                .put((byte) 12).putShort((short) 312).putShort((short) 612)
+                .putLong(now.getEpochSecond()).array();
+        PacketSelection.Result selected = PacketSelection.select(
+                java.util.Collections.singletonList(FixturePacket.decode(sample, -67)), now);
+        SensorPacket fixture = selected.packet;
+        if (targetSensorId != null) {
+            fixture = new SensorPacket(targetSensorId, null, fixture.temperatureC,
+                    fixture.eco2Ppm, fixture.measuredAt, fixture.rssi);
+        }
+        upload(fixture, null);
+    }
+
+    private void upload(SensorPacket packet, LabUpload.Transport lab) {
+        busy = true;
+        status.setText("수집 데이터를 저장하는 중…");
+        updateCollectButtons();
+        NETWORK.execute(() -> {
+            try {
+                CollectResult result = uploads.send(
+                        storage.getString("token", ""), packet, lab);
+                onScreen(() -> {
+                    busy = false;
+                    if (result == null) {
+                        showCollect("다시 보낼 수집이 없어요.");
+                    } else {
+                        showUploadReceipt(result);
+                    }
+                });
+            } catch (IOException | JSONException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                onScreen(() -> {
+                    busy = false;
+                    if (Session.restartIfUnauthorized(this, e)) {
+                        return;
+                    }
+                    if (e instanceof CollectionUpload.PendingCollectionException) {
+                        showPendingCollection();
+                        return;
+                    }
+                    status.setText(messageFor(e));
+                    updateCollectButtons();
+                });
+            }
+        });
+    }
+
+    private void showPendingCollection() {
+        status.setText("저장 완료를 확인하지 못한 수집이 있어요. 먼저 업로드를 다시 시도해 주세요.");
+        updateCollectButtons();
+    }
+
+    private void showUploadReceipt(CollectResult result) {
+        // U5 shows the saved collection, including the lab status and 0P reasons.
+        startActivity(CollectResultActivity.intent(this, result));
+        finish();
+    }
+
+    private boolean isLocationEnabled() {
+        LocationManager manager = getSystemService(LocationManager.class);
+        if (Build.VERSION.SDK_INT >= 28) {
+            return manager.isLocationEnabled();
+        }
+        return manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    }
+
+    private String[] blePermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            return new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
+        }
+        return new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
+    }
+
+    private boolean hasBlePermissions() {
+        for (String permission : blePermissions()) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void requestBlePermissions() {
+        if (hasBlePermissions()) {
+            status.setText("수집 권한을 허용했어요.");
+        } else {
+            requestPermissions(blePermissions(), BLE_PERMISSION_REQUEST);
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == BLE_PERMISSION_REQUEST) {
+            status.setText(hasBlePermissions()
+                    ? "수집 권한을 허용했어요."
+                    : "기기 설정에서 주변 기기와 정확한 위치 권한을 허용해 주세요.");
+            boolean start = startAfterPermission && hasBlePermissions();
+            startAfterPermission = false;
+            if (start) {
+                startCollection();
+            }
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_START_AFTER_PERMISSION, startAfterPermission);
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        if (scanning) {
+            scanner.stop();
+            scanning = false;
+            status.setText("스캔을 중지했어요. 수집하기를 눌러 다시 시작할 수 있어요.");
+            updateCollectButtons();
+        }
+    }
+
+    private void onScreen(Runnable action) {
+        runOnUiThread(() -> {
+            if (!isDestroyed() && !isFinishing()) {
+                action.run();
+            }
+        });
+    }
+
+    private String messageFor(Exception e) {
+        if (e instanceof SocketTimeoutException) {
+            return getString(R.string.server_response_timeout);
+        }
+        if (e instanceof ClosetApi.ApiFailure) {
+            ClosetApi.ApiFailure failure = (ClosetApi.ApiFailure) e;
+            if (failure.status == 401) {
+                return messageForCode("UNAUTHORIZED");
+            }
+            return messageForCode(failure.code);
+        }
+        return "서버 응답을 확인하지 못했어요. 연결을 확인한 뒤 다시 시도해 주세요.";
+    }
+
+    private String messageForCode(String code) {
+        switch (code) {
+            case "NO_SENSOR": return "주변에 수집할 수 있는 센서를 찾지 못했어요.";
+            case "WEAK_SIGNAL": return "센서에 더 가까이 가서 다시 시도해 주세요.";
+            case "STALE_PACKET": return "측정 시각이 유효한 센서 값을 찾지 못했어요. 새 측정 후 다시 시도해 주세요.";
+            case "SENSOR_READ_FAIL": return "센서가 유효한 측정값을 보내지 않았어요.";
+            case "OUT_OF_RANGE": return "센서 기온이 수집 범위를 벗어났어요.";
+            case "UNKNOWN_SENSOR": return "아직 등록되지 않은 센서예요.";
+            case "INVALID_FIELD": return "서버가 수집값 또는 입력 형식을 확인하지 못했어요.";
+            case "REQUEST_ID_CONFLICT": return "서버에 같은 번호의 다른 수집이 있어요. 새로 수집해 주세요.";
+            case "UNAUTHORIZED": return "익명 계정 인증에 실패했어요. 서버 관리자에게 문의해 주세요.";
+            case "SERVER_UNCONFIGURED": return "앱 빌드에 API 서버 주소를 설정해 주세요.";
+            default: return "서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.";
+        }
+    }
+}

@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+def serverUrl = providers.gradleProperty('closetApiUrl').orElse('').get()
+if (!serverUrl.isEmpty() && !(serverUrl ==~ /https:\/\/[a-zA-Z0-9.:-]+\/?/)) {
+    throw new GradleException('closetApiUrl은 HTTPS 서버 주소여야 합니다 (경로와 키 제외).')
+}
+
+android {
+    namespace = 'kr.ac.chungbuk.closet'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'kr.ac.chungbuk.closet'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0.0'
+        buildConfigField 'String', 'API_URL', '"' + serverUrl + '"'
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            if (serverUrl.isEmpty()) {
+                buildConfigField 'String', 'API_URL', '"http://10.0.2.2:4010"'
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}
