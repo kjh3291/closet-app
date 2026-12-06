@@ -37,4 +37,28 @@ public class StudentIdTest {
         assertFalse(StudentId.isValidPin("12345"));
         assertFalse(StudentId.isValidPin("12a4"));
     }
+
+    @Test public void logoutWarnsHarderWithoutAStudentId() {
+        assertEquals("학번을 등록하지 않아서 로그아웃하면 이 계정으로 다시 들어올 수 없어요. 로그아웃할까요?",
+                StudentId.logoutMessage(null));
+        assertEquals("로그아웃할까요? 다시 들어오려면 학번과 PIN이 필요해요.",
+                StudentId.logoutMessage("2021040030"));
+    }
+
+    @Test public void setupRequiresStudentIdAndPin() {
+        assertEquals(StudentId.REQUIRED_MESSAGE, StudentId.saveError(null, "", true));
+        assertEquals(StudentId.REQUIRED_MESSAGE, StudentId.saveError(null, null, true));
+        assertEquals(StudentId.REQUIRED_MESSAGE, StudentId.saveError("2021040030", "", true));
+        assertEquals(StudentId.REQUIRED_MESSAGE, StudentId.saveError(null, "1234", true));
+        assertEquals(StudentId.FORMAT_MESSAGE, StudentId.saveError("20210400", "1234", true));
+        assertEquals(StudentId.PIN_MESSAGE, StudentId.saveError("2021040030", "12a4", true));
+        assertNull(StudentId.saveError("2021040030", "1234", true));
+    }
+
+    @Test public void settingsKeepTheRegistrationWhenBothAreEmpty() {
+        assertNull(StudentId.saveError(null, "", false));
+        assertEquals(StudentId.FORMAT_MESSAGE, StudentId.saveError(null, "1234", false));
+        assertEquals(StudentId.PIN_MESSAGE, StudentId.saveError("2021040030", "", false));
+        assertNull(StudentId.saveError("2021040030", "1234", false));
+    }
 }

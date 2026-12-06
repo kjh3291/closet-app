@@ -30,6 +30,15 @@ public final class PointCooldown {
         storage(context).edit().putLong(sensorId, atMs).apply();
     }
 
+    /** Forgets every sensor, for a logout: the next account earns on its own clock. */
+    public static boolean clear(Context context) {
+        return clear(storage(context));
+    }
+
+    static boolean clear(SharedPreferences storage) {
+        return storage.edit().clear().commit();
+    }
+
     /** Milliseconds until this sensor pays again, or 0. */
     public static long remainingMs(Context context, String sensorId, long nowMs) {
         if (sensorId == null) {

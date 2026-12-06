@@ -34,6 +34,7 @@ import kr.ac.chungbuk.closet.onboarding.StudentId;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
+import kr.ac.chungbuk.closet.ui.Sheet;
 import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
@@ -58,6 +59,7 @@ public final class MainActivity extends Activity {
     public static final String SCREEN_COLLECT = "collect";
     private static final String EXTRA_TARGET_SENSOR = "kr.ac.chungbuk.closet.TARGET_SENSOR";
     private static final String EXTRA_RETRY_COLLECTION = "kr.ac.chungbuk.closet.RETRY_COLLECTION";
+    private static final String EXTRA_NOTICE = "kr.ac.chungbuk.closet.NOTICE";
     private static final String STATE_START_AFTER_PERMISSION = "start_after_ble_permission";
     private static final int BLE_PERMISSION_REQUEST = 1;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
@@ -66,6 +68,7 @@ public final class MainActivity extends Activity {
     private ClosetApi api;
     private BleScanner scanner;
     private CollectionUpload uploads;
+    private ScreenFrame frame;
     private LinearLayout screen;
     private TextView status;
     private Button scanButton;
@@ -101,6 +104,11 @@ public final class MainActivity extends Activity {
             }
         } else if (SCREEN_SETUP.equals(screen) || !storage.contains("styles")) {
             showProfile(false);
+            CharSequence notice = getIntent().getCharSequenceExtra(EXTRA_NOTICE);
+            if (notice != null && savedInstanceState == null) {
+                ScreenFrame shown = frame;
+                shown.card.post(() -> shown.notice(notice, 0));
+            }
         } else {
             openHome();
         }
@@ -125,7 +133,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startScreen(String title) {
-        ScreenFrame frame = ScreenFrame.install(this, null, 120, false);
+        frame = ScreenFrame.install(this, null, 120, false);
         frame.heroContent.addView(Ui.heroTitle(this, title));
         screen = frame.card;
     }
@@ -187,16 +195,35 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * U1 setup or U10 settings. Setup is the sign-up: the 학번·PIN fields come first with the A17 login
+     * under them for people who already signed up, then the first-time setup, whose [저장] requires the
+     * same fields and registers them (A1 → A2 → A16). In settings 학번·PIN stay optional.
+     */
     private void showProfile(boolean editing) {
         startScreen(editing ? "설정" : "시작 설정");
+        EditText[] account = new EditText[2];
+        Button[] login = {null};
+        Button[] saveButton = {null};
+        if (!editing) {
+            text("이미 가입했다면 학번과 PIN으로 로그인해 주세요.", 16);
+            addStudentFields(account, false);
+            TextView loginStatus = text("", 16);
+            login[0] = secondaryButton("학번으로 로그인",
+                    () -> studentLogin(account[0], account[1], loginStatus, saveButton[0], login[0]));
+            text("처음이면 학번·PIN과 아래 정보를 입력하고 저장해 주세요.", 16);
+        }
         text("주변 센서를 찾으려면 블루투스와 정확한 위치 권한이 필요해요.", 16);
         secondaryButton("수집 권한 확인", this::requestBlePermissions);
-        EditText studentId = digitsInput("학번", "학번 (10자리)", 10, false);
-        EditText pin = digitsInput("PIN", "PIN 4자리", 4, true);
-        text(editing ? "학번이나 PIN을 바꾸지 않으려면 둘 다 비워 두세요."
-                : "학번과 PIN을 적어 두면 앱을 다시 설치해도 로그인할 수 있어요.", 16);
-        text("서버에는 체형 구간과 입력한 학번, 암호화한 PIN만 저장돼요.", 16);
+        if (editing) {
+            addStudentFields(account, true);
+        }
+        EditText studentId = account[0];
+        EditText pin = account[1];
+        text(editing ? "서버에는 체형 구간과 입력한 학번, 암호화한 PIN만 저장돼요."
+                : "서버에는 체형 구간과 학번, 암호화한 PIN만 저장돼요.", 16);
         ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
+        String[] registeredStudentId = {null};
         TextView current = null;
         if (editing) {
             current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
@@ -220,6 +247,7 @@ public final class MainActivity extends Activity {
         updateStyleLabels(selected, styleButtons);
         status = text("", 16);
         Button save = button("저장", () -> {});
+        saveButton[0] = save;
         Button back = editing ? secondaryButton("돌아가기", () -> {
             if (SCREEN_SETTINGS.equals(getIntent().getStringExtra(EXTRA_SCREEN))) {
                 finish();
@@ -227,28 +255,21 @@ public final class MainActivity extends Activity {
                 showCollect("");
             }
         }) : null;
-        Button[] login = {null};
-        if (!editing) {
-            login[0] = secondaryButton("학번으로 로그인", () -> studentLogin(studentId, pin, save, login[0]));
-        }
+        Button logout = editing
+                ? secondaryButton("로그아웃", () -> confirmLogout(registeredStudentId[0])) : null;
         save.setOnClickListener(view -> {
             try {
                 if (selected.isEmpty()) {
                     status.setText("선호 스타일을 1개 이상 선택해 주세요.");
                     return;
                 }
-                // Both empty keeps the current registration. A 학번 always goes with its PIN.
+                // Setup is the sign-up: 학번·PIN are required. In settings both empty keeps the current one.
                 String registerStudentId = StudentId.normalize(studentId.getText().toString());
                 String registerPin = pin.getText().toString();
-                if (registerStudentId != null || !registerPin.isEmpty()) {
-                    if (!StudentId.isValid(registerStudentId)) {
-                        status.setText(StudentId.FORMAT_MESSAGE);
-                        return;
-                    }
-                    if (!StudentId.isValidPin(registerPin)) {
-                        status.setText(StudentId.PIN_MESSAGE);
-                        return;
-                    }
+                String studentError = StudentId.saveError(registerStudentId, registerPin, !editing);
+                if (studentError != null) {
+                    status.setText(studentError);
+                    return;
                 }
                 ProfileInput.BmiBand band = savedBand[0];
                 String heightValue = height.getText().toString();
@@ -261,9 +282,10 @@ public final class MainActivity extends Activity {
                     styles.put(style.name());
                 }
                 JSONObject request = new JSONObject().put("bmi_band", band.name()).put("styles", styles);
-                setEnabled(false, save, back, login[0]);
+                setEnabled(false, save, back, login[0], logout);
                 status.setText("저장하는 중…");
-                persistProfile(request, styles, registerStudentId, registerPin, editing, save, back, login[0]);
+                persistProfile(request, styles, registerStudentId, registerPin, editing, save, back, login[0],
+                        logout);
             } catch (IllegalArgumentException e) {
                 status.setText("키와 체중에 양수를 입력해 주세요.");
             } catch (JSONException e) {
@@ -272,8 +294,36 @@ public final class MainActivity extends Activity {
         });
         if (current != null) {
             save.setEnabled(false);
-            loadProfileSummary(current, savedBand, save, screen);
+            loadProfileSummary(current, savedBand, registeredStudentId, save, screen);
         }
+    }
+
+    /** 학번 and PIN fields with the line under them; fills {@code fields} with the two inputs. */
+    private void addStudentFields(EditText[] fields, boolean editing) {
+        fields[0] = digitsInput("학번", "학번 (10자리)", 10, false);
+        fields[1] = digitsInput("PIN", "PIN 4자리", 4, true);
+        text(editing ? "학번이나 PIN을 바꾸지 않으려면 둘 다 비워 두세요."
+                : "학번과 PIN을 적어 두면 앱을 다시 설치해도 로그인할 수 있어요.", 16);
+    }
+
+    /** U10 [로그아웃]: confirm first, warning harder when no 학번 can bring the account back. */
+    private void confirmLogout(String registeredStudentId) {
+        Sheet.confirm(this, "로그아웃", StudentId.logoutMessage(registeredStudentId), "취소", "로그아웃",
+                this::logout).show();
+    }
+
+    /**
+     * No logout API: forget the account on this phone (Session.logout) and open a fresh setup as the
+     * only screen, so back never returns to the old account's home.
+     */
+    private void logout() {
+        if (!Session.logout(this)) {
+            status.setText("로그아웃하지 못했어요. 다시 시도해 주세요.");
+            return;
+        }
+        startActivity(intent(this, SCREEN_SETUP).putExtra(EXTRA_NOTICE, "로그아웃했어요.")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        finish();
     }
 
     private ProfileInput.BmiBand loadBmiBand() {
@@ -281,8 +331,8 @@ public final class MainActivity extends Activity {
         return saved.isEmpty() ? null : ProfileInput.BmiBand.valueOf(saved);
     }
 
-    private void loadProfileSummary(TextView current, ProfileInput.BmiBand[] savedBand, Button save,
-                                    LinearLayout profileScreen) {
+    private void loadProfileSummary(TextView current, ProfileInput.BmiBand[] savedBand,
+                                    String[] registeredStudentId, Button save, LinearLayout profileScreen) {
         NETWORK.execute(() -> {
             try {
                 JSONObject profile = api.getProfile(storage.getString("token", ""));
@@ -297,6 +347,7 @@ public final class MainActivity extends Activity {
                         return;
                     }
                     savedBand[0] = band;
+                    registeredStudentId[0] = studentId;
                     String bmiLabel = band == null ? "미설정" : band.name();
                     String studentLabel = studentId == null ? "학번 미등록" : "학번 " + studentId;
                     current.setText(getString(R.string.profile_summary, bmiLabel, bmi, feedback, request,
@@ -406,7 +457,7 @@ public final class MainActivity extends Activity {
         } catch (ClosetApi.ApiFailure e) {
             if ("STUDENT_ID_TAKEN".equals(e.code)) {
                 return editing ? "이미 다른 계정에 등록된 학번이에요."
-                        : "이미 등록된 학번이에요. 아래 [학번으로 로그인]을 눌러 주세요.";
+                        : "이미 등록된 학번이에요. 위 [학번으로 로그인]을 눌러 주세요.";
             }
             if (e.status == 400) {
                 return "학번은 숫자 10자리, PIN은 숫자 4자리로 적어 주세요.";
@@ -419,21 +470,22 @@ public final class MainActivity extends Activity {
      * A17: log in to the account that registered this student id. The new token replaces the current
      * one the same way a 401 restart drops it (Session.forgetAccount), then A3 restores the saved
      * body band and styles so the app can open home. A 401 from A17 is a wrong 학번 or PIN, so it is
-     * shown here and never goes through Session.restartIfUnauthorized.
+     * shown here and never goes through Session.restartIfUnauthorized. Messages go to {@code message},
+     * the line under the login button at the top of setup.
      */
-    private void studentLogin(EditText studentIdField, EditText pinField, Button... controls) {
+    private void studentLogin(EditText studentIdField, EditText pinField, TextView message, Button... controls) {
         String studentId = StudentId.normalize(studentIdField.getText().toString());
         String pin = pinField.getText().toString();
         if (!StudentId.isValid(studentId)) {
-            status.setText(StudentId.FORMAT_MESSAGE);
+            message.setText(StudentId.FORMAT_MESSAGE);
             return;
         }
         if (!StudentId.isValidPin(pin)) {
-            status.setText(StudentId.PIN_MESSAGE);
+            message.setText(StudentId.PIN_MESSAGE);
             return;
         }
         setEnabled(false, controls);
-        status.setText("로그인하는 중…");
+        message.setText("로그인하는 중…");
         NETWORK.execute(() -> {
             boolean[] loggedIn = {false};
             try {
@@ -447,7 +499,7 @@ public final class MainActivity extends Activity {
                 JSONArray styles = profile.optJSONArray("styles");
                 if (profile.isNull("bmi_band") || styles == null || styles.length() == 0) {
                     onScreen(() -> {
-                        status.setText("학번으로 로그인했어요. 키와 체중, 선호 스타일을 입력하고 저장해 주세요.");
+                        message.setText("학번으로 로그인했어요. 아래에 키와 체중, 선호 스타일을 입력하고 저장해 주세요.");
                         setEnabled(true, controls);
                     });
                     return;
@@ -465,7 +517,7 @@ public final class MainActivity extends Activity {
                 });
             } catch (IOException | JSONException | IllegalArgumentException e) {
                 onScreen(() -> {
-                    status.setText(studentLoginMessage(e, loggedIn[0]));
+                    message.setText(studentLoginMessage(e, loggedIn[0]));
                     setEnabled(true, controls);
                 });
             }

@@ -49,4 +49,10 @@ public final class ScreenCache {
         Object value = VALUES.get(key);
         return type.isInstance(value) ? type.cast(value) : null;
     }
+
+    /** Drops every value, for a logout. */
+    public static synchronized void clear() {
+        VALUES.clear();
+        owner = "";
+    }
 }

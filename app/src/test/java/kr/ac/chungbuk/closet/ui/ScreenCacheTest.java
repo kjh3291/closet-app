@@ -27,4 +27,10 @@ public class ScreenCacheTest {
         ScreenCache.put("token-c", ScreenCache.CLOSET, "text");
         assertNull(ScreenCache.get("token-c", ScreenCache.CLOSET, Integer.class));
     }
+
+    @Test public void clearingDropsTheValuesEvenForTheSameToken() {
+        ScreenCache.put("token-d", ScreenCache.HOME, "d's home");
+        ScreenCache.clear();
+        assertNull(ScreenCache.get("token-d", ScreenCache.HOME, String.class));
+    }
 }
