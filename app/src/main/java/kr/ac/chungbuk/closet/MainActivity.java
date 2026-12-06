@@ -30,6 +30,7 @@ import kr.ac.chungbuk.closet.collect.CollectionUpload;
 import kr.ac.chungbuk.closet.home.HomeActivity;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput.Style;
+import kr.ac.chungbuk.closet.onboarding.SetupForm;
 import kr.ac.chungbuk.closet.onboarding.StudentId;
 import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
@@ -81,6 +82,8 @@ public final class MainActivity extends Activity {
     private boolean startAfterPermission;
     private String targetSensorId;
     private boolean retryOnOpen;
+    /** A setup button asked for the collection permissions; the user presses it again after granting. */
+    private boolean setupAwaitingPermission;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -195,42 +198,142 @@ public final class MainActivity extends Activity {
         }
     }
 
-    /**
-     * U1 setup or U10 settings. Setup is the sign-up: the 학번·PIN fields come first with the A17 login
-     * under them for people who already signed up, then the first-time setup, whose [저장] requires the
-     * same fields and registers them (A1 → A2 → A16). In settings 학번·PIN stay optional.
-     */
+    /** U10 settings, or the U1 start setup ({@link #showSetup}) when not editing. */
     private void showProfile(boolean editing) {
-        startScreen(editing ? "설정" : "시작 설정");
-        EditText[] account = new EditText[2];
-        Button[] login = {null};
-        Button[] saveButton = {null};
         if (!editing) {
-            text("이미 가입했다면 학번과 PIN으로 로그인해 주세요.", 16);
-            addStudentFields(account, false);
-            TextView loginStatus = text("", 16);
-            login[0] = secondaryButton("학번으로 로그인",
-                    () -> studentLogin(account[0], account[1], loginStatus, saveButton[0], login[0]));
-            text("처음이면 학번·PIN과 아래 정보를 입력하고 저장해 주세요.", 16);
+            showSetup();
+            return;
         }
+        startScreen("설정");
         text("주변 센서를 찾으려면 블루투스와 정확한 위치 권한이 필요해요.", 16);
         secondaryButton("수집 권한 확인", this::requestBlePermissions);
-        if (editing) {
-            addStudentFields(account, true);
-        }
+        EditText[] account = new EditText[2];
+        addStudentFields(account, true);
         EditText studentId = account[0];
         EditText pin = account[1];
-        text(editing ? "서버에는 체형 구간과 입력한 학번, 암호화한 PIN만 저장돼요."
-                : "서버에는 체형 구간과 학번, 암호화한 PIN만 저장돼요.", 16);
+        text("서버에는 체형 구간과 입력한 학번, 암호화한 PIN만 저장돼요.", 16);
         ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
         String[] registeredStudentId = {null};
-        TextView current = null;
-        if (editing) {
-            current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
-            text("스타일만 바꾸려면 키와 체중을 비워 두세요.", 16);
-        }
+        TextView current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
+        text("스타일만 바꾸려면 키와 체중을 비워 두세요.", 16);
         EditText height = decimalInput("키 (cm)");
         EditText weight = decimalInput("체중 (kg)");
+        List<Style> selected = addStylePicker();
+        status = text("", 16);
+        Button save = button("저장", () -> {});
+        Button back = secondaryButton("돌아가기", () -> {
+            if (SCREEN_SETTINGS.equals(getIntent().getStringExtra(EXTRA_SCREEN))) {
+                finish();
+            } else {
+                showCollect("");
+            }
+        });
+        Button logout = secondaryButton("로그아웃", () -> confirmLogout(registeredStudentId[0]));
+        save.setOnClickListener(view -> {
+            try {
+                if (selected.isEmpty()) {
+                    status.setText(SetupForm.STYLE_MESSAGE);
+                    return;
+                }
+                // Both empty keeps the current registration. A 학번 always goes with its PIN.
+                String registerStudentId = StudentId.normalize(studentId.getText().toString());
+                String registerPin = pin.getText().toString();
+                String studentError = StudentId.saveError(registerStudentId, registerPin, false);
+                if (studentError != null) {
+                    status.setText(studentError);
+                    return;
+                }
+                ProfileInput.BmiBand band = savedBand[0];
+                String heightValue = height.getText().toString();
+                String weightValue = weight.getText().toString();
+                if (band == null || !heightValue.isEmpty() || !weightValue.isEmpty()) {
+                    band = ProfileInput.bmiBand(Double.parseDouble(heightValue), Double.parseDouble(weightValue));
+                }
+                JSONObject request = profileRequest(band, selected);
+                setEnabled(false, save, back, logout);
+                status.setText("저장하는 중…");
+                persistProfile(request, registerStudentId, registerPin, true, save, back, logout);
+            } catch (IllegalArgumentException e) {
+                status.setText(SetupForm.HEIGHT_WEIGHT_MESSAGE);
+            } catch (JSONException e) {
+                status.setText("입력값을 저장할 수 없어요.");
+            }
+        });
+        save.setEnabled(false);
+        loadProfileSummary(current, savedBand, registeredStudentId, save, screen);
+    }
+
+    /**
+     * U1 start setup: one form for both the sign-up and the 학번 login. Everything is required for
+     * either button and checked first (SetupForm), so a login also sets this phone's body band, styles
+     * and collection permissions, the same as a new account.
+     */
+    private void showSetup() {
+        startScreen("시작 설정");
+        text("주변 센서를 찾으려면 블루투스와 정확한 위치 권한이 필요해요.", 16);
+        secondaryButton("수집 권한 확인", this::requestBlePermissions);
+        EditText[] account = new EditText[2];
+        addStudentFields(account, false);
+        text("서버에는 체형 구간과 학번, 암호화한 PIN만 저장돼요.", 16);
+        EditText height = decimalInput("키 (cm)");
+        EditText weight = decimalInput("체중 (kg)");
+        List<Style> selected = addStylePicker();
+        Button signUp = button("가입하고 시작하기", () -> {});
+        Button login = secondaryButton("학번으로 로그인", () -> {});
+        status = text("", 16);
+        signUp.setOnClickListener(view -> submitSetup(account, height, weight, selected, false, signUp, login));
+        login.setOnClickListener(view -> submitSetup(account, height, weight, selected, true, signUp, login));
+    }
+
+    private void submitSetup(EditText[] account, EditText height, EditText weight, List<Style> selected,
+                             boolean studentLogin, Button... controls) {
+        String pin = account[1].getText().toString();
+        SetupForm form = SetupForm.check(account[0].getText().toString(), pin,
+                height.getText().toString(), weight.getText().toString(), selected.size(), hasBlePermissions());
+        if (form.error != null) {
+            status.setText(form.error);
+            if (SetupForm.PERMISSION_MESSAGE.equals(form.error)) {
+                setupAwaitingPermission = true;
+                requestPermissions(blePermissions(), BLE_PERMISSION_REQUEST);
+            }
+            return;
+        }
+        JSONObject request;
+        try {
+            request = profileRequest(form.band, selected);
+        } catch (JSONException e) {
+            status.setText("입력값을 저장할 수 없어요.");
+            return;
+        }
+        setEnabled(false, controls);
+        if (studentLogin) {
+            status.setText("로그인하는 중…");
+            studentLogin(form.studentId, pin, request, controls);
+        } else {
+            status.setText("가입하는 중…");
+            persistProfile(request, form.studentId, pin, false, controls);
+        }
+    }
+
+    /** A2 body: {"bmi_band", "styles"} in the chosen order. */
+    private static JSONObject profileRequest(ProfileInput.BmiBand band, List<Style> selected) throws JSONException {
+        JSONArray styles = new JSONArray();
+        for (Style style : selected) {
+            styles.put(style.name());
+        }
+        return new JSONObject().put("bmi_band", band.name()).put("styles", styles);
+    }
+
+    /** Stores the setup that A2 accepted; MainActivity opens home once "styles" is stored. */
+    private void storeSetup(JSONObject request) throws IOException, JSONException {
+        if (!storage.edit().putString("styles", request.getJSONArray("styles").toString())
+                .putString("bmi_band", request.getString("bmi_band")).commit()) {
+            throw new IOException("Could not persist the completed setup");
+        }
+    }
+
+    /** The guide line, then 1~3 style buttons in priority order; returns the live selection. */
+    private List<Style> addStylePicker() {
         text("선호 스타일을 우선순위대로 1~3개 선택해 주세요.", 16);
         List<Style> selected = loadStyles();
         Button[] styleButtons = new Button[Style.values().length];
@@ -245,57 +348,7 @@ public final class MainActivity extends Activity {
             });
         }
         updateStyleLabels(selected, styleButtons);
-        status = text("", 16);
-        Button save = button("저장", () -> {});
-        saveButton[0] = save;
-        Button back = editing ? secondaryButton("돌아가기", () -> {
-            if (SCREEN_SETTINGS.equals(getIntent().getStringExtra(EXTRA_SCREEN))) {
-                finish();
-            } else {
-                showCollect("");
-            }
-        }) : null;
-        Button logout = editing
-                ? secondaryButton("로그아웃", () -> confirmLogout(registeredStudentId[0])) : null;
-        save.setOnClickListener(view -> {
-            try {
-                if (selected.isEmpty()) {
-                    status.setText("선호 스타일을 1개 이상 선택해 주세요.");
-                    return;
-                }
-                // Setup is the sign-up: 학번·PIN are required. In settings both empty keeps the current one.
-                String registerStudentId = StudentId.normalize(studentId.getText().toString());
-                String registerPin = pin.getText().toString();
-                String studentError = StudentId.saveError(registerStudentId, registerPin, !editing);
-                if (studentError != null) {
-                    status.setText(studentError);
-                    return;
-                }
-                ProfileInput.BmiBand band = savedBand[0];
-                String heightValue = height.getText().toString();
-                String weightValue = weight.getText().toString();
-                if (band == null || !heightValue.isEmpty() || !weightValue.isEmpty()) {
-                    band = ProfileInput.bmiBand(Double.parseDouble(heightValue), Double.parseDouble(weightValue));
-                }
-                JSONArray styles = new JSONArray();
-                for (Style style : selected) {
-                    styles.put(style.name());
-                }
-                JSONObject request = new JSONObject().put("bmi_band", band.name()).put("styles", styles);
-                setEnabled(false, save, back, login[0], logout);
-                status.setText("저장하는 중…");
-                persistProfile(request, styles, registerStudentId, registerPin, editing, save, back, login[0],
-                        logout);
-            } catch (IllegalArgumentException e) {
-                status.setText("키와 체중에 양수를 입력해 주세요.");
-            } catch (JSONException e) {
-                status.setText("입력값을 저장할 수 없어요.");
-            }
-        });
-        if (current != null) {
-            save.setEnabled(false);
-            loadProfileSummary(current, savedBand, registeredStudentId, save, screen);
-        }
+        return selected;
     }
 
     /** 학번 and PIN fields with the line under them; fills {@code fields} with the two inputs. */
@@ -397,8 +450,8 @@ public final class MainActivity extends Activity {
      * A2, then A16 when a student id should be registered. If A16 fails during setup, setup stays
      * unfinished (styles are not stored locally) so the user can fix the id or log in with it instead.
      */
-    private void persistProfile(JSONObject request, JSONArray styles, String studentId, String pin,
-                                boolean editing, Button... controls) {
+    private void persistProfile(JSONObject request, String studentId, String pin, boolean editing,
+                                Button... controls) {
         NETWORK.execute(() -> {
             try {
                 String token = storage.getString("token", "");
@@ -423,9 +476,8 @@ public final class MainActivity extends Activity {
                     renewed = true;
                 }
                 String studentError = studentId == null ? null : registerStudentId(token, studentId, pin, editing);
-                if ((editing || studentError == null) && !storage.edit().putString("styles", styles.toString())
-                        .putString("bmi_band", request.getString("bmi_band")).commit()) {
-                    throw new IOException("Could not persist the completed setup");
+                if (editing || studentError == null) {
+                    storeSetup(request);
                 }
                 if (studentError != null) {
                     onScreen(() -> {
@@ -457,7 +509,7 @@ public final class MainActivity extends Activity {
         } catch (ClosetApi.ApiFailure e) {
             if ("STUDENT_ID_TAKEN".equals(e.code)) {
                 return editing ? "이미 다른 계정에 등록된 학번이에요."
-                        : "이미 등록된 학번이에요. 위 [학번으로 로그인]을 눌러 주세요.";
+                        : "이미 가입한 학번이에요. [학번으로 로그인]을 눌러 주세요.";
             }
             if (e.status == 400) {
                 return "학번은 숫자 10자리, PIN은 숫자 4자리로 적어 주세요.";
@@ -467,25 +519,13 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * A17: log in to the account that registered this student id. The new token replaces the current
-     * one the same way a 401 restart drops it (Session.forgetAccount), then A3 restores the saved
-     * body band and styles so the app can open home. A 401 from A17 is a wrong 학번 or PIN, so it is
-     * shown here and never goes through Session.restartIfUnauthorized. Messages go to {@code message},
-     * the line under the login button at the top of setup.
+     * A17: log in to the account that registered this student id, then A2 with the setup typed on this
+     * screen, the same as a new account. The new token replaces the current one the same way a 401
+     * restart drops it (Session.forgetAccount). A 401 from A17 is a wrong 학번 or PIN, so it is shown
+     * here and never goes through Session.restartIfUnauthorized. If A2 fails after the login, the token
+     * stays stored and the screen stays; pressing again logs in again (a new token) and retries A2.
      */
-    private void studentLogin(EditText studentIdField, EditText pinField, TextView message, Button... controls) {
-        String studentId = StudentId.normalize(studentIdField.getText().toString());
-        String pin = pinField.getText().toString();
-        if (!StudentId.isValid(studentId)) {
-            message.setText(StudentId.FORMAT_MESSAGE);
-            return;
-        }
-        if (!StudentId.isValidPin(pin)) {
-            message.setText(StudentId.PIN_MESSAGE);
-            return;
-        }
-        setEnabled(false, controls);
-        message.setText("로그인하는 중…");
+    private void studentLogin(String studentId, String pin, JSONObject request, Button... controls) {
         NETWORK.execute(() -> {
             boolean[] loggedIn = {false};
             try {
@@ -495,29 +535,15 @@ public final class MainActivity extends Activity {
                         || !storage.edit().putString("token", token).commit()) {
                     throw new IOException("Could not persist the student session");
                 }
-                JSONObject profile = api.getProfile(token);
-                JSONArray styles = profile.optJSONArray("styles");
-                if (profile.isNull("bmi_band") || styles == null || styles.length() == 0) {
-                    onScreen(() -> {
-                        message.setText("학번으로 로그인했어요. 아래에 키와 체중, 선호 스타일을 입력하고 저장해 주세요.");
-                        setEnabled(true, controls);
-                    });
-                    return;
-                }
-                String band = ProfileInput.BmiBand.valueOf(profile.getString("bmi_band")).name();
-                for (int i = 0; i < styles.length(); i++) {
-                    Style.valueOf(styles.getString(i));
-                }
-                if (!storage.edit().putString("styles", styles.toString()).putString("bmi_band", band).commit()) {
-                    throw new IOException("Could not persist the restored setup");
-                }
+                api.updateProfile(token, request);
+                storeSetup(request);
                 onScreen(() -> {
                     HomeActivity.noticeOnOpen("학번으로 로그인했어요.");
                     openHome();
                 });
-            } catch (IOException | JSONException | IllegalArgumentException e) {
+            } catch (IOException | JSONException e) {
                 onScreen(() -> {
-                    message.setText(studentLoginMessage(e, loggedIn[0]));
+                    status.setText(studentLoginMessage(e, loggedIn[0]));
                     setEnabled(true, controls);
                 });
             }
@@ -536,9 +562,6 @@ public final class MainActivity extends Activity {
             if (failure.status == 400) {
                 return "학번은 숫자 10자리, PIN은 숫자 4자리로 적어 주세요.";
             }
-        }
-        if (e instanceof IllegalArgumentException) {
-            return "서버의 설정값을 읽지 못했어요. 정보를 입력하고 저장해 주세요.";
         }
         return messageFor(e);
     }
@@ -730,9 +753,11 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == BLE_PERMISSION_REQUEST) {
-            status.setText(hasBlePermissions()
-                    ? "수집 권한을 허용했어요."
-                    : "기기 설정에서 주변 기기와 정확한 위치 권한을 허용해 주세요.");
+            boolean granted = hasBlePermissions();
+            status.setText(!granted ? "기기 설정에서 주변 기기와 정확한 위치 권한을 허용해 주세요."
+                    : setupAwaitingPermission ? "수집 권한을 허용했어요. 버튼을 다시 눌러 주세요."
+                    : "수집 권한을 허용했어요.");
+            setupAwaitingPermission = false;
             boolean start = startAfterPermission && hasBlePermissions();
             startAfterPermission = false;
             if (start) {
