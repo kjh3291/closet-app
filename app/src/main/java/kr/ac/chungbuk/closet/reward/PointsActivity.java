@@ -319,6 +319,7 @@ public final class PointsActivity extends Activity {
             case "COLLECT": return "수집 적립";
             case "FEEDBACK": return "피드백 적립";
             case "REDEEM": return "쿠폰 교환";
+            case "ADMIN": return "운영자 지급";
             default: return reason;
         }
     }
