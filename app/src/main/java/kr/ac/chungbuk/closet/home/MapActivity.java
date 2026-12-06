@@ -57,9 +57,20 @@ public final class MapActivity extends Activity {
     private TextView retry;
     private Button collect;
     private Location location;
-    private final LocationLookupGate locationLookup = new LocationLookupGate();
+    /** Follows the location while the tab is shown (onResume to onPause). */
+    private DeviceLocation.Watch watch;
     private boolean locationFailed;
+    /** No location this long after the watch started: offer "다시 찾기" (the watch keeps running). */
+    private static final long LOCATION_TIMEOUT_MS = 15_000L;
+    private final Runnable locationTimeout = () -> {
+        if (location == null) {
+            locationFailed = true;
+            showList();
+        }
+    };
     private JSONObject lastMap;
+    /** The sensors of lastMap as drawn, so a new location only redoes the list and the user's dot. */
+    private final List<SensorMapView.Sensor> sensors = new ArrayList<>();
     private String selectedId;
     /** Set when U4 is being opened, so a quick second tap does not open it twice. Cleared in onResume. */
     private boolean openingCollect;
@@ -166,6 +177,7 @@ public final class MapActivity extends Activity {
     @Override protected void onPause() {
         super.onPause();
         collect.removeCallbacks(tick);
+        stopWatching();
     }
 
     @Override protected void onResume() {
@@ -189,22 +201,36 @@ public final class MapActivity extends Activity {
                         Ui.status(status, ErrorText.forError(error));
                     }
                 });
-        lookUpLocation();
+        startWatching();
     }
 
-    /** One lookup at a time; a failed one leaves the gate open so onResume or "다시 찾기" can ask again. */
-    private void lookUpLocation() {
-        if (location == null && DeviceLocation.hasPrecisePermission(this) && locationLookup.tryStart()) {
-            locationFailed = false;
-            DeviceLocation.requestCurrent(this, found -> {
-                locationLookup.finish();
-                location = found;
-                locationFailed = found == null;
-                if (lastMap != null) {
-                    render(lastMap);
-                }
-            });
+    /**
+     * Follows the location until onPause, so walking updates the dot, the distances and which sensors are
+     * collectable. The location kept from before (lastKnown) shows until the first new fix.
+     */
+    private void startWatching() {
+        stopWatching();
+        locationFailed = false;
+        watch = DeviceLocation.watch(this, this::moveTo);
+        if (location == null) {
+            mapView.postDelayed(locationTimeout, LOCATION_TIMEOUT_MS);
         }
+    }
+
+    private void stopWatching() {
+        mapView.removeCallbacks(locationTimeout);
+        if (watch != null) {
+            watch.stop();
+            watch = null;
+        }
+    }
+
+    private void moveTo(Location found) {
+        location = found;
+        locationFailed = false;
+        mapView.removeCallbacks(locationTimeout);
+        mapView.setUser(found.getLatitude(), found.getLongitude());
+        showList();
     }
 
     private void openCollect(Intent intent) {
@@ -218,9 +244,7 @@ public final class MapActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == LOCATION_REQUEST) {
-            locationLookup.finish();
-            locationFailed = false;
-            onResume();
+            onResume(); // also restarts the watch, now with the permission
         }
     }
 
@@ -246,6 +270,7 @@ public final class MapActivity extends Activity {
         }
     }
 
+    /** A new A5 response, or the kept one when the tab opens. */
     private void render(JSONObject map) {
         lastMap = map;
         ScreenCache.put(this, ScreenCache.MAP, map);
@@ -257,7 +282,7 @@ public final class MapActivity extends Activity {
         banner.setText("갱신 지연 · 연구실 센서 값 동기화가 늦어지고 있어요."
                 + (synced == null ? "" : " 마지막 동기화 " + KoreanTime.clock(synced)));
 
-        List<SensorMapView.Sensor> sensors = new ArrayList<>();
+        sensors.clear();
         Instant now = Instant.now();
         JSONArray values = Json.array(map, "sensors");
         for (int i = 0; i < values.length(); i++) {
@@ -279,7 +304,17 @@ public final class MapActivity extends Activity {
                 + (synced == null ? "" : " · " + KoreanTime.clock(synced) + " 동기화"));
         mapView.setSensors(sensors, location == null ? null : location.getLatitude(),
                 location == null ? null : location.getLongitude());
+        showList();
+    }
 
+    /**
+     * The list, the collect hint and button, and the open detail, for the sensors and the location now.
+     * A new location redoes only this (and the user's dot), so it never clears an error in the status line.
+     */
+    private void showList() {
+        if (lastMap == null) {
+            return;
+        }
         List<SensorMapView.Sensor> sorted = new ArrayList<>(sensors);
         if (location != null) {
             sorted.sort(Comparator.comparingDouble(s -> NearbySensors.distanceM(
@@ -344,6 +379,7 @@ public final class MapActivity extends Activity {
         if (selectedId != null) {
             for (SensorMapView.Sensor sensor : sorted) {
                 if (sensor.id.equals(selectedId)) {
+                    showDetail(sensor); // the distance in it follows the location
                     placeCollect(sensor, false);
                 }
             }
@@ -389,10 +425,8 @@ public final class MapActivity extends Activity {
             if (locationFailed) {
                 hint = "현재 위치를 확인하지 못했어요 · 다시 찾기 ›";
                 collectHint.setOnClickListener(view -> {
-                    lookUpLocation();
-                    if (lastMap != null) {
-                        render(lastMap); // shows "확인하는 중" while the new lookup runs
-                    }
+                    startWatching();
+                    showList(); // shows "확인하는 중" while the new watch waits for a fix
                 });
             } else {
                 hint = "현재 위치를 확인하는 중이에요";
@@ -478,12 +512,19 @@ public final class MapActivity extends Activity {
         detail.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         detail.setCompoundDrawablesRelative(Icons.of(this, Icons.Type.PIN,
                 SensorMapView.stateColor(sensor.state), 16), null, null, null);
-        detail.setText(sensor.name + " (" + sensor.id + ")");
-        detailMeta.setText((sensor.temperatureC == null ? "기온 값 없음" : "기온 " + Format.temp(sensor.temperatureC))
+        // Redrawn on every location fix; only a real change reaches the live region and TalkBack.
+        setIfChanged(detail, sensor.name + " (" + sensor.id + ")");
+        setIfChanged(detailMeta, (sensor.temperatureC == null ? "기온 값 없음" : "기온 " + Format.temp(sensor.temperatureC))
                 + " · " + secondary(sensor));
         detailMeta.setVisibility(View.VISIBLE);
-        detailTemp.setText(sensor.temperatureC == null ? "—" : Format.temp(sensor.temperatureC));
+        setIfChanged(detailTemp, sensor.temperatureC == null ? "—" : Format.temp(sensor.temperatureC));
         detailTemp.setTextColor(sensor.temperatureC == null ? Palette.MUTED : Palette.INK);
         detailTemp.setVisibility(View.VISIBLE);
+    }
+
+    private static void setIfChanged(TextView view, CharSequence text) {
+        if (!android.text.TextUtils.equals(view.getText(), text)) {
+            view.setText(text);
+        }
     }
 }

@@ -119,6 +119,82 @@ public final class DeviceLocation {
         }
     }
 
+    /** Stops a {@link #watch}. Safe to call more than once. */
+    public interface Watch {
+        void stop();
+    }
+
+    /** Fixes at most this often while watching, and only after the phone moved this far. */
+    static final long WATCH_INTERVAL_MS = 5_000L;
+    static final float WATCH_DISTANCE_M = 15f;
+    /**
+     * A fix this much newer replaces the current one even when it is less accurate: GPS stops sending
+     * indoors or when standing still (WATCH_DISTANCE_M), and network fixes jump around by more than that.
+     */
+    static final long NEWER_MS = 2 * 60_000L;
+
+    /**
+     * Follows the location from GPS and the network until stopped, on the main thread. GPS and network
+     * fixes arrive mixed; the callback gets only those that {@link #replaces} the last one it got, so a
+     * rough network fix does not pull a precise GPS fix away. Returns a no-op watch when location is off.
+     */
+    @SuppressLint("MissingPermission") // checked by hasPrecisePermission
+    public static Watch watch(Activity activity, Callback callback) {
+        LocationManager manager = activity.getSystemService(LocationManager.class);
+        if (manager == null || !hasPrecisePermission(activity) || !servicesOn(activity)) {
+            return () -> { };
+        }
+        Location[] last = {null};
+        // All four methods: before API 30 they have no default bodies, and the system calls them.
+        LocationListener listener = new LocationListener() {
+            @Override public void onLocationChanged(Location location) {
+                Location current = last[0];
+                if (location != null && (current == null || replaces(location.getTime(),
+                        location.hasAccuracy() ? location.getAccuracy() : Float.MAX_VALUE,
+                        current.getTime(), current.hasAccuracy() ? current.getAccuracy() : Float.MAX_VALUE))) {
+                    last[0] = location;
+                    callback.onResult(location);
+                }
+            }
+
+            @Override public void onStatusChanged(String name, int status, Bundle extras) { }
+
+            @Override public void onProviderEnabled(String name) { }
+
+            @Override public void onProviderDisabled(String name) { }
+        };
+        boolean started = false;
+        for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
+            try {
+                if (manager.isProviderEnabled(provider)) {
+                    manager.requestLocationUpdates(provider, WATCH_INTERVAL_MS, WATCH_DISTANCE_M, listener,
+                            Looper.getMainLooper());
+                    started = true;
+                }
+            } catch (IllegalArgumentException | SecurityException ignored) {
+                // Provider missing on this phone or permission changed; use the other one.
+            }
+        }
+        if (!started) {
+            return () -> { };
+        }
+        return () -> manager.removeUpdates(listener);
+    }
+
+    /**
+     * Whether a new fix should replace the current one: clearly newer, or about as new and no less
+     * accurate. Times in epoch milliseconds, accuracy as a radius in meters (MAX_VALUE when unknown).
+     */
+    static boolean replaces(long newTime, float newAccuracyM, long currentTime, float currentAccuracyM) {
+        if (newTime - currentTime > NEWER_MS) {
+            return true;
+        }
+        if (newTime < currentTime) {
+            return false;
+        }
+        return newAccuracyM <= currentAccuracyM;
+    }
+
     @SuppressLint("MissingPermission")
     @SuppressWarnings("deprecation")
     private static void requestSingle(LocationManager manager, String provider, LocationListener listener) {

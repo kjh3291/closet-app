@@ -316,6 +316,21 @@ public final class SensorMapView extends View {
         changed();
     }
 
+    /**
+     * Moves the user's dot without touching the sensors. While the map shows its fitted view it fits
+     * again so a user near the sensors stays in it; once zoomed or moved by hand it keeps that view.
+     */
+    public void setUser(Double latitude, Double longitude) {
+        userLat = latitude;
+        userLng = longitude;
+        if (focusLat == null && zoom == 1f) {
+            project();
+        } else {
+            reproject();
+        }
+        changed();
+    }
+
     public void setOnSelect(OnSelect value) {
         listener = value;
     }
