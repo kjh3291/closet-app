@@ -108,6 +108,30 @@ public final class ClosetApi {
         return request("GET", "/v1/requests", token, null, 200);
     }
 
+    /**
+     * A16. Registers the student id with its login PIN (sending it again changes the PIN). A null student
+     * id clears both and sends no PIN. 409 STUDENT_ID_TAKEN when another account has the student id.
+     */
+    public JSONObject updateStudentId(String token, String studentId, String pin) throws IOException, JSONException {
+        return request("PUT", "/v1/me/student-id", token, studentIdBody(studentId, pin), 200);
+    }
+
+    /**
+     * A17. No token: returns user_id and a new token for that account. A wrong student id or PIN is 401,
+     * which here means a failed login, not an expired session. 429 LOGIN_LOCKED after 5 wrong PINs.
+     */
+    public JSONObject studentLogin(String studentId, String pin) throws IOException, JSONException {
+        return request("POST", "/v1/auth/student-login", null, studentIdBody(studentId, pin), 200);
+    }
+
+    private static String studentIdBody(String studentId, String pin) throws JSONException {
+        JSONObject body = new JSONObject().put("student_id", studentId == null ? JSONObject.NULL : studentId);
+        if (studentId != null) {
+            body.put("pin", pin);
+        }
+        return body.toString();
+    }
+
     private JSONObject request(String method, String path, String token, String payload, int expected)
             throws IOException, JSONException {
         if (baseUrl.isEmpty()) {
