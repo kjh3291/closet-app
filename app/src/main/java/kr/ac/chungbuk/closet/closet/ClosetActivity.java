@@ -30,6 +30,7 @@ import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Ui;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -485,11 +486,22 @@ public final class ClosetActivity extends Activity {
         });
     }
 
-    /** Takes the server's wearing state as saved; keeps unsaved picks for the other slots. */
+    /**
+     * Takes the server's wearing state as saved; keeps unsaved picks for the other slots. The tab's cached
+     * closet takes it too, so coming back to this tab does not show the old outfit before the refresh.
+     */
     private void applyWearing(JSONObject response) {
         JSONObject wearing = response == null ? null : response.optJSONObject("wearing");
         if (wearing == null) {
             return;
+        }
+        JSONObject cached = ScreenCache.get(this, ScreenCache.CLOSET, JSONObject.class);
+        if (cached != null) {
+            try {
+                cached.put("wearing", wearing);
+            } catch (JSONException ignored) {
+                // "wearing" is a valid key; put only throws for a null name.
+            }
         }
         for (String value : Clothes.SLOTS) {
             String server = Json.str(wearing, value);

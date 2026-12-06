@@ -32,6 +32,27 @@ public class CampusMapTest {
         assertEquals(127.45465, map.labels.get(0).lng, 1e-9);
     }
 
+    @Test public void pansOverTheBuildingsOnly() throws IOException {
+        CampusMap map = CampusMap.parse(new StringReader(
+                "B 36629000 127456000 36629100 127456000 36629100 127456100\n"
+                        + "R1 36600000 127440000 36628500 127455500\n" // a road running off campus
+                        + "L 36640000 127440000 멀리 있는 이름\n"));
+        assertEquals(36.629, map.south, 1e-9);
+        assertEquals(36.6291, map.north, 1e-9);
+        assertEquals(127.456, map.west, 1e-9);
+        assertEquals(127.4561, map.east, 1e-9);
+    }
+
+    @Test public void pansOverEveryShapeWithoutBuildings() throws IOException {
+        CampusMap map = CampusMap.parse(new StringReader(
+                "R1 36628000 127455000 36628500 127455500\n"
+                        + "G 36629000 127456000 36629100 127456000 36629100 127456100\n"));
+        assertEquals(36.628, map.south, 1e-9);
+        assertEquals(36.6291, map.north, 1e-9);
+        assertEquals(127.455, map.west, 1e-9);
+        assertEquals(127.4561, map.east, 1e-9);
+    }
+
     /** The shipped asset parses and covers the campus, including the S15 sensor (사회과학대 입구). */
     @Test public void bundledAssetCoversTheCampus() throws IOException {
         CampusMap map;

@@ -51,6 +51,15 @@ final class CampusMap {
 
     final List<Shape> shapes;
     final List<Label> labels;
+    /**
+     * The area the map may be panned over, in degrees: the buildings, or every shape when there are none.
+     * Roads and green areas run kilometers off campus (all shapes cover about 6 × 3 km against 2 × 2 km
+     * of buildings), so bounding them let a pan leave the map mostly blank. Worked out once here.
+     */
+    final double south;
+    final double north;
+    final double west;
+    final double east;
 
     private static CampusMap cached;
     private static boolean loaded;
@@ -58,6 +67,37 @@ final class CampusMap {
     private CampusMap(List<Shape> shapes, List<Label> labels) {
         this.shapes = Collections.unmodifiableList(shapes);
         this.labels = Collections.unmodifiableList(labels);
+        boolean buildings = false;
+        for (Shape shape : shapes) {
+            buildings |= shape.kind == BUILDING;
+        }
+        double s = 90, n = -90, w = 180, e = -180;
+        for (Shape shape : shapes) {
+            if (buildings && shape.kind != BUILDING) {
+                continue;
+            }
+            for (int i = 0; i < shape.points.length; i += 2) {
+                s = Math.min(s, shape.points[i]);
+                n = Math.max(n, shape.points[i]);
+                w = Math.min(w, shape.points[i + 1]);
+                e = Math.max(e, shape.points[i + 1]);
+            }
+        }
+        south = s;
+        north = n;
+        west = w;
+        east = e;
+    }
+
+    /**
+     * Starts reading the asset on a background thread, so opening the map tab for the first time does not
+     * parse it on the main thread. load() waits for this read if it is still running.
+     */
+    static void preload(Context context) {
+        Context app = context.getApplicationContext();
+        Thread thread = new Thread(() -> load(app), "campus-map");
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
     }
 
     /** Reads the asset once per process. Returns null when it is missing, so the map falls back to a grid. */
