@@ -37,6 +37,8 @@ public final class ErrorText {
             case "REQUEST_ALREADY_REVIEWED": return "이미 처리된 요청입니다";
             case "SENSOR_READ_FAIL": return "센서 값을 읽지 못했어요. 다시 시도해 주세요";
             case "WEAK_SIGNAL": return "센서에 더 가까이 가 주세요";
+            case "STUDENT_ID_TAKEN": return "이미 다른 계정에 등록된 학번이에요";
+            case "LOGIN_LOCKED": return "PIN을 여러 번 틀려서 10분 동안 로그인할 수 없어요";
             case "INTERNAL": return "잠시 후 다시 시도해 주세요";
             case "SERVER_UNCONFIGURED": return "앱 빌드에 API 서버 주소를 설정해 주세요.";
             default: return UNKNOWN;
