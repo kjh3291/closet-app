@@ -18,14 +18,23 @@ public final class PacketSelection {
     }
 
     public static Result select(List<SensorPacket> packets, Instant now) {
+        return select(packets, now, null);
+    }
+
+    public static Result select(List<SensorPacket> packets, Instant now, String targetSensorId) {
         List<SensorPacket> strongPackets = new ArrayList<>();
+        boolean sawCandidate = false;
         for (SensorPacket packet : packets) {
+            if (targetSensorId != null && !targetSensorId.equals(packet.sensorId)) {
+                continue;
+            }
+            sawCandidate = true;
             if (packet.rssi >= -80) {
                 strongPackets.add(packet);
             }
         }
         if (strongPackets.isEmpty()) {
-            return new Result(null, packets.isEmpty() ? Error.NO_SENSOR : Error.WEAK_SIGNAL);
+            return new Result(null, sawCandidate ? Error.WEAK_SIGNAL : Error.NO_SENSOR);
         }
 
         Instant oldest = now.minusSeconds(600);

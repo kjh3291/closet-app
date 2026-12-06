@@ -54,8 +54,9 @@ public final class MainActivity extends Activity {
     public static final String SCREEN_SETUP = "setup";
     public static final String SCREEN_SETTINGS = "settings";
     public static final String SCREEN_COLLECT = "collect";
-    /** With SCREEN_COLLECT: start collecting at once, as if 수집하기 was pressed (from the map). */
-    public static final String EXTRA_START_COLLECT = "kr.ac.chungbuk.closet.START_COLLECT";
+    private static final String EXTRA_TARGET_SENSOR = "kr.ac.chungbuk.closet.TARGET_SENSOR";
+    private static final String EXTRA_RETRY_COLLECTION = "kr.ac.chungbuk.closet.RETRY_COLLECTION";
+    private static final String STATE_START_AFTER_PERMISSION = "start_after_ble_permission";
     private static final int BLE_PERMISSION_REQUEST = 1;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
 
@@ -68,9 +69,12 @@ public final class MainActivity extends Activity {
     private Button scanButton;
     private Button demoButton;
     private Button settingsButton;
+    private TextView targetSensorLabel;
     private boolean scanning;
     private boolean busy;
     private boolean startAfterPermission;
+    private String targetSensorId;
+    private boolean retryOnOpen;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -83,10 +87,15 @@ public final class MainActivity extends Activity {
         if (SCREEN_SETTINGS.equals(screen)) {
             showProfile(true);
         } else if (SCREEN_COLLECT.equals(screen)) {
+            targetSensorId = getIntent().getStringExtra(EXTRA_TARGET_SENSOR);
+            retryOnOpen = getIntent().getBooleanExtra(EXTRA_RETRY_COLLECTION, false);
             showCollect("");
-            if (savedInstanceState == null && getIntent().getBooleanExtra(EXTRA_START_COLLECT, false)) {
-                startAfterPermission = !uploads.hasPending() && !hasBlePermissions();
-                collectOrRetry();
+            if (savedInstanceState != null) {
+                startAfterPermission = savedInstanceState.getBoolean(STATE_START_AFTER_PERMISSION);
+            } else if (retryOnOpen) {
+                upload(null, null);
+            } else if (targetSensorId != null) {
+                startCollection();
             }
         } else if (SCREEN_SETUP.equals(screen) || !storage.contains("styles")) {
             showProfile(false);
@@ -97,6 +106,14 @@ public final class MainActivity extends Activity {
 
     public static Intent intent(Context context, String screen) {
         return new Intent(context, MainActivity.class).putExtra(EXTRA_SCREEN, screen);
+    }
+
+    public static Intent collectSensorIntent(Context context, String sensorId) {
+        return intent(context, SCREEN_COLLECT).putExtra(EXTRA_TARGET_SENSOR, sensorId);
+    }
+
+    public static Intent retryCollectionIntent(Context context) {
+        return intent(context, SCREEN_COLLECT).putExtra(EXTRA_RETRY_COLLECTION, true);
     }
 
     private void openHome() {
@@ -151,9 +168,9 @@ public final class MainActivity extends Activity {
         secondaryButton("수집 권한 확인", this::requestBlePermissions);
         text("서버에는 체형 구간만 저장돼요.", 16);
         ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
+        TextView current = null;
         if (editing) {
-            TextView current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
-            loadProfileSummary(current, savedBand);
+            current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
             text("스타일만 바꾸려면 키와 체중을 비워 두세요.", 16);
         }
         EditText height = decimalInput("키 (cm)");
@@ -210,6 +227,10 @@ public final class MainActivity extends Activity {
                 status.setText("입력값을 저장할 수 없어요.");
             }
         });
+        if (current != null) {
+            save.setEnabled(false);
+            loadProfileSummary(current, savedBand, save, screen);
+        }
     }
 
     private ProfileInput.BmiBand loadBmiBand() {
@@ -217,7 +238,8 @@ public final class MainActivity extends Activity {
         return saved.isEmpty() ? null : ProfileInput.BmiBand.valueOf(saved);
     }
 
-    private void loadProfileSummary(TextView current, ProfileInput.BmiBand[] savedBand) {
+    private void loadProfileSummary(TextView current, ProfileInput.BmiBand[] savedBand, Button save,
+                                    LinearLayout profileScreen) {
         NETWORK.execute(() -> {
             try {
                 JSONObject profile = api.getProfile(storage.getString("token", ""));
@@ -227,14 +249,19 @@ public final class MainActivity extends Activity {
                 double feedback = profile.getDouble("feedback_offset_c");
                 double request = profile.getDouble("request_offset_c");
                 onScreen(() -> {
+                    if (screen != profileScreen) {
+                        return;
+                    }
                     savedBand[0] = band;
                     String bmiLabel = band == null ? "미설정" : band.name();
                     current.setText(getString(R.string.profile_summary, bmiLabel, bmi, feedback, request));
+                    save.setEnabled(true);
                 });
             } catch (IOException | JSONException | IllegalArgumentException e) {
                 onScreen(() -> {
-                    if (!Session.restartIfUnauthorized(this, e)) {
+                    if (screen == profileScreen && !Session.restartIfUnauthorized(this, e)) {
                         current.setText(messageFor(e));
+                        save.setEnabled(true);
                     }
                 });
             }
@@ -325,14 +352,15 @@ public final class MainActivity extends Activity {
 
     private void showCollect(String message) {
         startScreen("센서 수집");
+        targetSensorLabel = targetSensorId == null ? null : text("수집할 센서 · " + targetSensorId, 16);
         status = text(message, 16);
         scanButton = button("수집하기", this::collectOrRetry);
         demoButton = null;
-        if (BuildConfig.DEBUG && BuildConfig.API_URL.equals("http://10.0.2.2:4010")) {
+        if (!retryOnOpen && Session.isMockServer()) {
             demoButton = secondaryButton("테스트 센서로 수집", this::collectFixture);
         }
         settingsButton = secondaryButton("설정", () -> showProfile(true));
-        if (getIntent().getBooleanExtra(EXTRA_START_COLLECT, false)) {
+        if (targetSensorId != null || retryOnOpen) {
             // Opened from the map to collect: settings live under the home gear, not here.
             settingsButton.setVisibility(View.GONE);
         }
@@ -341,8 +369,11 @@ public final class MainActivity extends Activity {
 
     private void updateCollectButtons() {
         boolean pending = uploads.hasPending();
-        scanButton.setText(pending ? "업로드 다시 시도" : "수집하기");
-        scanButton.setEnabled(!scanning && !busy);
+        scanButton.setText(pending || retryOnOpen ? "업로드 다시 시도" : "수집하기");
+        scanButton.setEnabled(!scanning && !busy && (pending || !retryOnOpen));
+        if (targetSensorLabel != null) {
+            targetSensorLabel.setVisibility(pending ? View.GONE : View.VISIBLE);
+        }
         settingsButton.setEnabled(!scanning && !busy);
         if (demoButton != null) {
             demoButton.setEnabled(!pending && !scanning && !busy);
@@ -352,9 +383,18 @@ public final class MainActivity extends Activity {
     private void collectOrRetry() {
         if (uploads.hasPending()) {
             upload(null, null);
+        } else {
+            startCollection();
+        }
+    }
+
+    private void startCollection() {
+        if (uploads.hasPending()) {
+            showPendingCollection();
             return;
         }
         if (!hasBlePermissions()) {
+            startAfterPermission = targetSensorId != null;
             requestBlePermissions();
             return;
         }
@@ -364,7 +404,7 @@ public final class MainActivity extends Activity {
         }
         scanning = true;
         updateCollectButtons();
-        scanner.start(SensorIntegration.DECODER, new BleScanner.Listener() {
+        scanner.start(SensorIntegration.DECODER, targetSensorId, new BleScanner.Listener() {
             @Override public void onTick(int secondsRemaining) {
                 status.setText(getString(R.string.scan_countdown, secondsRemaining));
             }
@@ -374,7 +414,9 @@ public final class MainActivity extends Activity {
                 if (result.packet != null) {
                     upload(result.packet, SensorIntegration.labTransport(MainActivity.this));
                 } else {
-                    status.setText(messageForCode(result.error.name()));
+                    status.setText(result.error == PacketSelection.Error.NO_SENSOR && targetSensorId != null
+                            ? "선택한 센서 " + targetSensorId + "의 신호를 찾지 못했어요."
+                            : messageForCode(result.error.name()));
                     updateCollectButtons();
                 }
             }
@@ -394,7 +436,12 @@ public final class MainActivity extends Activity {
                 .putLong(now.getEpochSecond()).array();
         PacketSelection.Result selected = PacketSelection.select(
                 java.util.Collections.singletonList(FixturePacket.decode(sample, -67)), now);
-        upload(selected.packet, null);
+        SensorPacket fixture = selected.packet;
+        if (targetSensorId != null) {
+            fixture = new SensorPacket(targetSensorId, null, fixture.temperatureC,
+                    fixture.eco2Ppm, fixture.measuredAt, fixture.rssi);
+        }
+        upload(fixture, null);
     }
 
     private void upload(SensorPacket packet, LabUpload.Transport lab) {
@@ -422,11 +469,20 @@ public final class MainActivity extends Activity {
                     if (Session.restartIfUnauthorized(this, e)) {
                         return;
                     }
+                    if (e instanceof CollectionUpload.PendingCollectionException) {
+                        showPendingCollection();
+                        return;
+                    }
                     status.setText(messageFor(e));
                     updateCollectButtons();
                 });
             }
         });
+    }
+
+    private void showPendingCollection() {
+        status.setText("저장 완료를 확인하지 못한 수집이 있어요. 먼저 업로드를 다시 시도해 주세요.");
+        updateCollectButtons();
     }
 
     private void showUploadReceipt(CollectResult result) {
@@ -475,11 +531,17 @@ public final class MainActivity extends Activity {
             status.setText(hasBlePermissions()
                     ? "수집 권한을 허용했어요."
                     : "기기 설정에서 주변 기기와 정확한 위치 권한을 허용해 주세요.");
-            if (startAfterPermission && hasBlePermissions() && scanButton != null) {
-                collectOrRetry();
-            }
+            boolean start = startAfterPermission && hasBlePermissions();
             startAfterPermission = false;
+            if (start) {
+                startCollection();
+            }
         }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_START_AFTER_PERMISSION, startAfterPermission);
     }
 
     @Override protected void onStop() {

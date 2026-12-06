@@ -40,7 +40,7 @@ public final class BleScanner {
         this.context = context;
     }
 
-    public void start(Decoder decoder, Listener listener) {
+    public void start(Decoder decoder, String targetSensorId, Listener listener) {
         stop();
         BluetoothManager manager = context.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
@@ -94,7 +94,7 @@ public final class BleScanner {
                     long remaining = deadline - SystemClock.elapsedRealtime();
                     if (remaining <= 0) {
                         stop();
-                        listener.onComplete(PacketSelection.select(packets, Instant.now()));
+                        listener.onComplete(PacketSelection.select(packets, Instant.now(), targetSensorId));
                         return;
                     }
                     listener.onTick((int) ((remaining + 999) / 1000));
