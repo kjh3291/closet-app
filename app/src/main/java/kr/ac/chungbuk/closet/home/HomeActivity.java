@@ -93,6 +93,7 @@ public final class HomeActivity extends Activity {
         storage = Session.storage(this);
         api = Session.api();
         build();
+        CampusMap.preload(this); // the map tab's background, read before the user opens it
         // Opened again while the app runs (for example after setup): show the last result at once, the
         // refresh in onResume follows. Otherwise cover the card until the first result arrives.
         JSONObject[] last = ScreenCache.get(this, ScreenCache.HOME, JSONObject[].class);
@@ -102,6 +103,9 @@ public final class HomeActivity extends Activity {
             map = last[2];
             render();
         } else {
+            // The loading cover hides only the card; keep the avatar out of the hero too, so it does not
+            // stand there without the recommended outfit until the first result arrives.
+            avatar.setVisibility(View.INVISIBLE);
             frame.showLoading();
         }
     }
@@ -385,6 +389,7 @@ public final class HomeActivity extends Activity {
                 return;
             }
             frame.hideLoading();
+            avatar.setVisibility(View.VISIBLE); // no outfit to wait for
             Ui.status(status, ErrorText.forError(error));
         });
     }
@@ -466,6 +471,10 @@ public final class HomeActivity extends Activity {
             arrived = true;
             Ui.arrive(feel, 0);
             Ui.arrive(breakdown, 80);
+            if (avatar.getVisibility() != View.VISIBLE) {
+                avatar.setVisibility(View.VISIBLE);
+                Ui.arrive(avatar, 40);
+            }
             Ui.arrive(frame.card, 80);
         }
     }

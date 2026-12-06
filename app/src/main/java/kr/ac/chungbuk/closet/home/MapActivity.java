@@ -258,6 +258,7 @@ public final class MapActivity extends Activity {
                 + (synced == null ? "" : " 마지막 동기화 " + KoreanTime.clock(synced)));
 
         List<SensorMapView.Sensor> sensors = new ArrayList<>();
+        Instant now = Instant.now();
         JSONArray values = Json.array(map, "sensors");
         for (int i = 0; i < values.length(); i++) {
             JSONObject sensor = values.optJSONObject(i);
@@ -267,9 +268,12 @@ public final class MapActivity extends Activity {
                 continue;
             }
             String name = Json.str(sensor, "name");
+            String measuredAt = Json.str(sensor, "measured_at");
+            // A kept or unrefreshed map may still say FRESH an hour later; judge it as of now.
+            String state = SensorState.at(sensor.optString("state", SensorState.NO_DATA),
+                    KoreanTime.parse(measuredAt), now);
             sensors.add(new SensorMapView.Sensor(sensor.optString("id"), name == null ? sensor.optString("id") : name,
-                    lat, lng, Json.num(sensor, "temperature_c"), sensor.optString("state", "NO_DATA"),
-                    Json.str(sensor, "measured_at")));
+                    lat, lng, Json.num(sensor, "temperature_c"), state, measuredAt));
         }
         subtitle.setText("센서 " + sensors.size() + "곳"
                 + (synced == null ? "" : " · " + KoreanTime.clock(synced) + " 동기화"));
@@ -453,14 +457,8 @@ public final class MapActivity extends Activity {
         }
     }
 
-    private String stateLabel(String state) {
-        if ("FRESH".equals(state)) return "최신";
-        if ("STALE".equals(state)) return "오래됨";
-        return "값 없음";
-    }
-
     private String secondary(SensorMapView.Sensor sensor) {
-        StringBuilder line = new StringBuilder(stateLabel(sensor.state));
+        StringBuilder line = new StringBuilder(SensorMapView.stateLabel(sensor.state));
         Instant measured = KoreanTime.parse(sensor.measuredAt);
         if (measured != null) {
             line.append(" · ").append(KoreanTime.clock(measured)).append(" 측정");

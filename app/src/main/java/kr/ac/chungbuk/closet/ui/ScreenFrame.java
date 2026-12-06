@@ -79,7 +79,7 @@ public final class ScreenFrame {
                     new int[]{0xB3140A0E, 0x6B140A0E, 0x52140A0E, 0x8C140A0E}));
             hero.addView(shade, new FrameLayout.LayoutParams(Ui.MATCH, Ui.MATCH));
         }
-        FrameLayout content = new FrameLayout(activity);
+        HeroContent content = new HeroContent(activity);
         content.setClipToPadding(false);
         int side = Ui.dp(activity, 20);
         int top = Ui.dp(activity, 12);
@@ -128,13 +128,12 @@ public final class ScreenFrame {
                 hero.setLayoutParams(heroParams);
             }
         };
-        content.addOnLayoutChangeListener((view, left, top2, right, bottom2, oldLeft, oldTop, oldRight, oldBottom) -> {
-            int needs = naturalHeight(content);
+        content.onNaturalHeight = needs -> {
             if (needs != contentNeeds[0]) {
                 contentNeeds[0] = needs;
                 content.post(sizeHero);
             }
-        });
+        };
 
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             int statusTop;
@@ -170,32 +169,49 @@ public final class ScreenFrame {
     }
 
     /**
-     * Height the hero content takes when nothing limits it: its tallest child plus the padding. Children
-     * that fill the hero (a weighted avatar) count only their fixed parts, so the hero never shrinks below
-     * heroDp because of them.
+     * The hero's content box. While measuring, it first finds the height its children take when nothing
+     * limits it (their natural height) and reports it, so the hero can grow for a larger system font size
+     * or a narrow screen. The normal measure runs right after and gives the children their real sizes back,
+     * so the check needs no extra layout pass (an earlier version asked for one after every layout).
      */
-    static int naturalHeight(FrameLayout content) {
-        int width = content.getWidth() - content.getPaddingLeft() - content.getPaddingRight();
-        if (width <= 0) {
-            return 0;
+    static final class HeroContent extends FrameLayout {
+        java.util.function.IntConsumer onNaturalHeight;
+
+        HeroContent(android.content.Context context) {
+            super(context);
         }
-        int tallest = 0;
-        for (int i = 0; i < content.getChildCount(); i++) {
-            View child = content.getChildAt(i);
-            if (child.getVisibility() == View.GONE) {
-                continue;
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            if (onNaturalHeight != null && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                int width = MeasureSpec.getSize(widthMeasureSpec) - getPaddingLeft() - getPaddingRight();
+                if (width > 0) {
+                    onNaturalHeight.accept(naturalHeight(width) + getPaddingTop() + getPaddingBottom());
+                }
             }
-            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) child.getLayoutParams();
-            int childWidth = params.width >= 0 ? params.width
-                    : Math.max(0, width - params.leftMargin - params.rightMargin);
-            child.measure(View.MeasureSpec.makeMeasureSpec(childWidth, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            int height = params.height >= 0 ? params.height : child.getMeasuredHeight();
-            tallest = Math.max(tallest, height + params.topMargin + params.bottomMargin);
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         }
-        // Measuring for the check changed the children's measured sizes; lay them out again with the real ones.
-        content.requestLayout();
-        return tallest + content.getPaddingTop() + content.getPaddingBottom();
+
+        /**
+         * Tallest child when nothing limits its height. Children that fill the hero (a weighted avatar)
+         * count only their fixed parts, so the hero never shrinks below heroDp because of them.
+         */
+        private int naturalHeight(int width) {
+            int tallest = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                if (child.getVisibility() == View.GONE) {
+                    continue;
+                }
+                LayoutParams params = (LayoutParams) child.getLayoutParams();
+                int childWidth = params.width >= 0 ? params.width
+                        : Math.max(0, width - params.leftMargin - params.rightMargin);
+                child.measure(MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                int height = params.height >= 0 ? params.height : child.getMeasuredHeight();
+                tallest = Math.max(tallest, height + params.topMargin + params.bottomMargin);
+            }
+            return tallest;
+        }
     }
 
     /**

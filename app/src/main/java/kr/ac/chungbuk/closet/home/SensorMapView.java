@@ -4,12 +4,19 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Typeface;
+import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewParent;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
+import android.widget.Button;
 
 import kr.ac.chungbuk.closet.ui.Format;
 import kr.ac.chungbuk.closet.ui.Icons;
@@ -26,8 +33,14 @@ import java.util.List;
  * the {@link NearbySensors#RADIUS_M} collection range.
  *
  * <p>The map opens fitted to the sensors. Pinch or the +/− buttons zoom, a drag pans (once zoomed, or
- * sideways at the start so the page still scrolls), the location button centers on the user, and a
- * double tap or zooming all the way out returns to the fitted view.
+ * sideways so the page still scrolls), the location button centers on the user, and a double tap on an
+ * empty spot or zooming all the way out returns to the fitted view. Panning keeps the view over the campus.
+ *
+ * <p>The campus paths are built once per sensor set in meters and drawn through a canvas transform, so a
+ * pinch or drag only changes a few numbers instead of rebuilding thousands of points per touch event.
+ *
+ * <p>TalkBack reaches the +/−, location buttons and every marker on screen as separate buttons through an
+ * {@link AccessibilityNodeProvider} (the framework class; the app uses no AndroidX).
  */
 public final class SensorMapView extends View {
     public static final class Sensor {
@@ -65,7 +78,6 @@ public final class SensorMapView extends View {
     private String[] tagLabels = new String[0];
     private float[] tagWidths = new float[0];
     private RectF[] placed = new RectF[0];
-    private float tagHeight;
     private Double userLat;
     private Double userLng;
     private float userX;
@@ -73,16 +85,25 @@ public final class SensorMapView extends View {
     private Sensor selected;
     private OnSelect listener;
     private double metersPerPixel = 1;
-    // Projection set by project(): screen x = width / 2 + (lng - centerLng) * xPerDegree, likewise for y.
+    // Projection set by reproject(): screen x = width / 2 + (lng - centerLng) * xPerDegree, likewise for y.
     private double centerLat;
     private double centerLng;
     private double xPerDegree;
     private double yPerDegree;
-    /** Pixels per meter of the fitted view, before the user's zoom. */
+    private double pixelsPerMeter = 1;
+    /** Set by project() for the sensor set: the fitted center, its longitude scale and its pixels per meter. */
+    private double fitLat;
+    private double fitLng;
+    private double cos = 1;
     private double fittedPixelsPerMeter = 1;
 
     private static final float MAX_ZOOM = 6f;
     private static final float ZOOM_STEP = 1.6f;
+    /**
+     * Zooms this close to 1 count as the fitted view. Two − taps after two + taps give 1.0000001 in float,
+     * which used to leave the map "zoomed in" so it kept the page from scrolling.
+     */
+    private static final float FITTED_SNAP = 1.02f;
     /** Zoom on top of the fitted view (1 = fitted) and the center the user moved to (null = fitted center). */
     private float zoom = 1f;
     private Double focusLat;
@@ -117,6 +138,7 @@ public final class SensorMapView extends View {
     private double boundEast = 180;
 
     private final CampusMap campus;
+    /** Campus shapes in meters east (x) and south (y) of the fitted center; see buildCampus(). */
     private final Path[] campusPaths = new Path[CampusMap.BUILDING + 1];
     private final Paint[] campusPaints = new Paint[CampusMap.BUILDING + 1];
     private final Paint buildingEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -124,7 +146,10 @@ public final class SensorMapView extends View {
     private final Paint campusHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint credit = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint creditHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final List<RectF> labelBoxes = new ArrayList<>();
+    /** Half the width of each campus label, measured once. */
+    private final float[] labelHalfWidths;
+    /** Boxes the campus labels must stay clear of, reused every frame. */
+    private RectF[] labelBoxes = new RectF[0];
 
     private final Paint background = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint grid = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -139,8 +164,33 @@ public final class SensorMapView extends View {
     private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path frame = new Path();
 
+    // Sizes in pixels, worked out once instead of on every frame.
+    private final float dot;
+    private final float tagHeight;
+    private final float tagPadding;
+    private final float fitPad;
+    private final float buttonSlop;
+    private final float hitRadius;
+    private final float doubleTapRadius;
+    private final float buildingEdgePx;
+    private final float roadMinPx;
+    private final float roadMaxPx;
+
+    private final AccessibilityManager accessibility;
+    private MapNodes nodes;
+
     public SensorMapView(Context context) {
         super(context);
+        dot = Ui.dp(context, 6);
+        tagHeight = Ui.dp(context, 24);
+        tagPadding = Ui.dp(context, 16);
+        fitPad = Ui.dp(context, 36);
+        buttonSlop = Ui.dp(context, 6);
+        hitRadius = Ui.dp(context, 32);
+        doubleTapRadius = Ui.dp(context, 40);
+        buildingEdgePx = Math.max(1, Ui.dp(context, 0.5f));
+        roadMinPx = Ui.dp(context, 1);
+        roadMaxPx = Ui.dp(context, 14);
         background.setColor(0xFFF3F1EC);
         grid.setColor(0xFFE6E2DA);
         grid.setStrokeWidth(Ui.dp(context, 1));
@@ -188,7 +238,6 @@ public final class SensorMapView extends View {
             campusPaints[kind] = paint;
         }
         buildingEdge.setStyle(Paint.Style.STROKE);
-        buildingEdge.setStrokeWidth(Math.max(1, Ui.dp(context, 0.5f)));
         buildingEdge.setColor(0xFFD7D1C5);
         campusLabel.setColor(0xFF8F897F);
         campusLabel.setTextSize(Ui.dp(context, 10));
@@ -213,6 +262,12 @@ public final class SensorMapView extends View {
         locateIcon = Icons.of(context, Icons.Type.PIN, 0xFF1F6FA8, 18);
         if (campus != null) {
             setBoundsFromCampus();
+            labelHalfWidths = new float[campus.labels.size()];
+            for (int i = 0; i < labelHalfWidths.length; i++) {
+                labelHalfWidths[i] = campusLabel.measureText(campus.labels.get(i).name) / 2;
+            }
+        } else {
+            labelHalfWidths = new float[0];
         }
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         scaler = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -227,22 +282,15 @@ public final class SensorMapView extends View {
                 return true;
             }
         });
+        accessibility = (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
         setContentDescription("센서 지도");
     }
 
     private void setBoundsFromCampus() {
-        boundSouth = 90;
-        boundNorth = -90;
-        boundWest = 180;
-        boundEast = -180;
-        for (CampusMap.Shape shape : campus.shapes) {
-            for (int i = 0; i < shape.points.length; i += 2) {
-                boundSouth = Math.min(boundSouth, shape.points[i]);
-                boundNorth = Math.max(boundNorth, shape.points[i]);
-                boundWest = Math.min(boundWest, shape.points[i + 1]);
-                boundEast = Math.max(boundEast, shape.points[i + 1]);
-            }
-        }
+        boundSouth = campus.south;
+        boundNorth = campus.north;
+        boundWest = campus.west;
+        boundEast = campus.east;
     }
 
     private static boolean isRoad(int kind) {
@@ -264,9 +312,8 @@ public final class SensorMapView extends View {
             selected = keep;
         }
         project();
-        StringBuilder description = new StringBuilder("센서 지도, 센서 ").append(sensors.size()).append("곳");
-        setContentDescription(description);
-        invalidate();
+        setContentDescription("센서 지도, 센서 " + sensors.size() + "곳");
+        changed();
     }
 
     public void setOnSelect(OnSelect value) {
@@ -283,10 +330,10 @@ public final class SensorMapView extends View {
                 focusLat = sensor.lat;
                 focusLng = sensor.lng;
                 clampFocus();
-                project();
+                reproject();
             }
         }
-        invalidate();
+        changed();
     }
 
     /** True once the user zoomed or moved the map away from the fitted view. */
@@ -298,16 +345,25 @@ public final class SensorMapView extends View {
         zoom = 1f;
         focusLat = null;
         focusLng = null;
-        project();
+        reproject();
         invalidate();
     }
 
-    /** Zooms to the given level, keeping the place under (fx, fy) where it is. */
+    /**
+     * Zooms to the given level, keeping the place under (fx, fy) where it is. Reaching the fitted zoom
+     * returns to the fitted view, as the − button does, so the map does not stay "moved" at zoom 1.
+     */
     private void zoomAround(float fx, float fy, float target) {
         if (xPerDegree == 0) {
             return;
         }
-        float next = Math.max(1f, Math.min(MAX_ZOOM, target));
+        float next = Math.min(MAX_ZOOM, target);
+        if (next < FITTED_SNAP) {
+            if (moved()) {
+                resetView();
+            }
+            return;
+        }
         if (next == zoom) {
             return;
         }
@@ -315,14 +371,10 @@ public final class SensorMapView extends View {
         double lat = centerLat - (fy - getHeight() / 2.0) / yPerDegree;
         double ratio = next / zoom;
         zoom = next;
-        if (zoom <= 1f && focusLat == null) {
-            project();
-        } else {
-            focusLng = lng - (fx - getWidth() / 2.0) / (xPerDegree * ratio);
-            focusLat = lat + (fy - getHeight() / 2.0) / (yPerDegree * ratio);
-            clampFocus();
-            project();
-        }
+        focusLng = lng - (fx - getWidth() / 2.0) / (xPerDegree * ratio);
+        focusLat = lat + (fy - getHeight() / 2.0) / (yPerDegree * ratio);
+        clampFocus();
+        reproject();
         invalidate();
     }
 
@@ -333,16 +385,28 @@ public final class SensorMapView extends View {
         focusLng = centerLng - dx / xPerDegree;
         focusLat = centerLat + dy / yPerDegree;
         clampFocus();
-        project();
+        reproject();
         invalidate();
     }
 
+    /**
+     * Keeps the view over the campus: its edges may not pass the campus edges, so a pan never leaves half
+     * the map blank. When the view is wider (or taller) than the campus, the campus stays wholly in view.
+     */
     private void clampFocus() {
         if (focusLat == null || focusLng == null) {
             return;
         }
-        focusLat = Math.max(boundSouth, Math.min(boundNorth, focusLat));
-        focusLng = Math.max(boundWest, Math.min(boundEast, focusLng));
+        double ppm = fittedPixelsPerMeter * zoom;
+        double halfLng = getWidth() == 0 ? 0 : getWidth() / 2.0 / (METERS_PER_DEGREE_LNG * cos * ppm);
+        double halfLat = getHeight() == 0 ? 0 : getHeight() / 2.0 / (METERS_PER_DEGREE_LAT * ppm);
+        focusLng = clampBetween(focusLng, boundWest + halfLng, boundEast - halfLng);
+        focusLat = clampBetween(focusLat, boundSouth + halfLat, boundNorth - halfLat);
+    }
+
+    /** Clamps value to the range between a and b, whichever is smaller. */
+    static double clampBetween(double value, double a, double b) {
+        return Math.max(Math.min(a, b), Math.min(Math.max(a, b), value));
     }
 
     /** The location button shows only when the user is somewhere the map can be moved to. */
@@ -356,13 +420,13 @@ public final class SensorMapView extends View {
         if (!canLocate()) {
             return;
         }
-        float pad = Ui.dp(getContext(), 36);
         double span = NearbySensors.RADIUS_M * 2.6;
-        double wanted = Math.min((getWidth() - 2 * pad) / span, (getHeight() - 2 * pad) / span);
-        zoom = Math.max(1f, Math.min(MAX_ZOOM, (float) (wanted / fittedPixelsPerMeter)));
+        double wanted = Math.min((getWidth() - 2 * fitPad) / span, (getHeight() - 2 * fitPad) / span);
+        float level = (float) (wanted / fittedPixelsPerMeter);
+        zoom = level < FITTED_SNAP ? 1f : Math.min(MAX_ZOOM, level);
         focusLat = userLat;
         focusLng = userLng;
-        project();
+        reproject();
         invalidate();
     }
 
@@ -380,6 +444,10 @@ public final class SensorMapView extends View {
         project();
     }
 
+    /**
+     * Fits the map to the sensors (and the user when near them) and builds what depends only on the
+     * sensor set and the view size: the tag texts and the campus paths. Zoom and pan use reproject().
+     */
     private void project() {
         int count = sensors.size();
         xs = new float[count];
@@ -388,16 +456,20 @@ public final class SensorMapView extends View {
         tagWidths = new float[count];
         placed = new RectF[count + 1]; // every tag plus the selected sensor's name
         placed[count] = new RectF();
-        tagHeight = Ui.dp(getContext(), 24);
         for (int i = 0; i < count; i++) {
             Double value = sensors.get(i).temperatureC;
             tagLabels[i] = value == null ? "—" : Format.temp(value);
-            tagWidths[i] = markerText.measureText(tagLabels[i]) + Ui.dp(getContext(), 16);
+            tagWidths[i] = markerText.measureText(tagLabels[i]) + tagPadding;
             placed[i] = new RectF();
+        }
+        labelBoxes = new RectF[1 + count + labelHalfWidths.length]; // buttons, sensors, campus labels
+        for (int i = 0; i < labelBoxes.length; i++) {
+            labelBoxes[i] = new RectF();
         }
         int width = getWidth();
         int height = getHeight();
         if (count == 0 || width == 0 || height == 0) {
+            xPerDegree = 0;
             return;
         }
         double minLat = Double.MAX_VALUE, maxLat = -Double.MAX_VALUE;
@@ -409,39 +481,44 @@ public final class SensorMapView extends View {
             maxLng = Math.max(maxLng, sensor.lng);
         }
         if (userLat != null && userLng != null) {
-            double centerLat = (minLat + maxLat) / 2;
-            double centerLng = (minLng + maxLng) / 2;
+            double middleLat = (minLat + maxLat) / 2;
+            double middleLng = (minLng + maxLng) / 2;
             // Include the user only when close to the sensors, so a far location does not shrink the map.
-            if (NearbySensors.distanceM(centerLat, centerLng, userLat, userLng) < 3000) {
+            if (NearbySensors.distanceM(middleLat, middleLng, userLat, userLng) < 3000) {
                 minLat = Math.min(minLat, userLat);
                 maxLat = Math.max(maxLat, userLat);
                 minLng = Math.min(minLng, userLng);
                 maxLng = Math.max(maxLng, userLng);
             }
         }
-        centerLat = (minLat + maxLat) / 2;
-        centerLng = (minLng + maxLng) / 2;
-        double cos = Math.cos(Math.toRadians(centerLat));
+        fitLat = (minLat + maxLat) / 2;
+        fitLng = (minLng + maxLng) / 2;
+        cos = Math.cos(Math.toRadians(fitLat));
         double spanX = Math.max(MIN_SPAN_M, (maxLng - minLng) * METERS_PER_DEGREE_LNG * cos);
         double spanY = Math.max(MIN_SPAN_M, (maxLat - minLat) * METERS_PER_DEGREE_LAT);
-        float pad = Ui.dp(getContext(), 36);
-        double pixelsPerMeter = Math.min((width - 2 * pad) / spanX, (height - 2 * pad) / spanY);
-        fittedPixelsPerMeter = pixelsPerMeter;
-        if (campus == null) {
-            boundSouth = minLat;
-            boundNorth = maxLat;
-            boundWest = minLng;
-            boundEast = maxLng;
+        fittedPixelsPerMeter = Math.min((width - 2 * fitPad) / spanX, (height - 2 * fitPad) / spanY);
+        // Pan over the campus buildings and always over every sensor (and the user when near them).
+        boundSouth = campus == null ? minLat : Math.min(campus.south, minLat);
+        boundNorth = campus == null ? maxLat : Math.max(campus.north, maxLat);
+        boundWest = campus == null ? minLng : Math.min(campus.west, minLng);
+        boundEast = campus == null ? maxLng : Math.max(campus.east, maxLng);
+        buildCampus();
+        clampFocus(); // the view size may have changed under a moved map
+        reproject();
+    }
+
+    /** Applies the zoom and the center the user moved to: only numbers and the sensor positions change. */
+    private void reproject() {
+        if (fittedPixelsPerMeter <= 0 || getWidth() == 0 || sensors.isEmpty()) {
+            return;
         }
-        if (focusLat != null && focusLng != null) {
-            centerLat = focusLat;
-            centerLng = focusLng;
-        }
-        pixelsPerMeter *= zoom;
+        centerLat = focusLat != null ? focusLat : fitLat;
+        centerLng = focusLng != null ? focusLng : fitLng;
+        pixelsPerMeter = fittedPixelsPerMeter * zoom;
         metersPerPixel = 1 / pixelsPerMeter;
         xPerDegree = METERS_PER_DEGREE_LNG * cos * pixelsPerMeter;
         yPerDegree = METERS_PER_DEGREE_LAT * pixelsPerMeter;
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < xs.length && i < sensors.size(); i++) {
             Sensor sensor = sensors.get(i);
             xs[i] = x(sensor.lng);
             ys[i] = y(sensor.lat);
@@ -450,7 +527,13 @@ public final class SensorMapView extends View {
             userX = x(userLng);
             userY = y(userLat);
         }
-        projectCampus(pixelsPerMeter);
+        // Road widths follow the zoom in meters, but stay visible when zoomed out and thin when zoomed in.
+        // The paths are drawn scaled by pixelsPerMeter, so the widths are given in meters.
+        float ppm = (float) pixelsPerMeter;
+        campusPaints[CampusMap.ROAD_MAIN].setStrokeWidth(clamp(10 * ppm, roadMinPx * 2, roadMaxPx) / ppm);
+        campusPaints[CampusMap.ROAD_STREET].setStrokeWidth(clamp(6 * ppm, roadMinPx * 1.5f, roadMaxPx) / ppm);
+        campusPaints[CampusMap.ROAD_SERVICE].setStrokeWidth(clamp(4 * ppm, roadMinPx, roadMaxPx) / ppm);
+        buildingEdge.setStrokeWidth(buildingEdgePx / ppm);
     }
 
     private float x(double lng) {
@@ -461,31 +544,29 @@ public final class SensorMapView extends View {
         return (float) (getHeight() / 2.0 - (lat - centerLat) * yPerDegree);
     }
 
-    /** Rebuilds the campus paths in screen pixels with the projection project() just set. */
-    private void projectCampus(double pixelsPerMeter) {
+    /**
+     * Builds the campus paths in meters east (x) and south (y) of the fitted center, with the same
+     * longitude scale as the projection; drawCampus() then only translates and scales the canvas.
+     */
+    private void buildCampus() {
         for (Path path : campusPaths) {
             path.reset();
         }
         if (campus == null) {
             return;
         }
+        double mx = METERS_PER_DEGREE_LNG * cos;
         for (CampusMap.Shape shape : campus.shapes) {
             Path path = campusPaths[shape.kind];
             double[] p = shape.points;
-            path.moveTo(x(p[1]), y(p[0]));
+            path.moveTo((float) ((p[1] - fitLng) * mx), (float) ((fitLat - p[0]) * METERS_PER_DEGREE_LAT));
             for (int i = 2; i < p.length; i += 2) {
-                path.lineTo(x(p[i + 1]), y(p[i]));
+                path.lineTo((float) ((p[i + 1] - fitLng) * mx), (float) ((fitLat - p[i]) * METERS_PER_DEGREE_LAT));
             }
             if (!isRoad(shape.kind)) {
                 path.close();
             }
         }
-        // Road widths follow the zoom in meters, but stay visible when zoomed out and thin when zoomed in.
-        float min = Ui.dp(getContext(), 1);
-        float max = Ui.dp(getContext(), 14);
-        campusPaints[CampusMap.ROAD_MAIN].setStrokeWidth(clamp((float) (10 * pixelsPerMeter), min * 2, max));
-        campusPaints[CampusMap.ROAD_STREET].setStrokeWidth(clamp((float) (6 * pixelsPerMeter), min * 1.5f, max));
-        campusPaints[CampusMap.ROAD_SERVICE].setStrokeWidth(clamp((float) (4 * pixelsPerMeter), min, max));
     }
 
     private static float clamp(float value, float min, float max) {
@@ -493,9 +574,15 @@ public final class SensorMapView extends View {
     }
 
     static int stateColor(String state) {
-        if ("FRESH".equals(state)) return Palette.FRESH;
-        if ("STALE".equals(state)) return Palette.STALE;
+        if (SensorState.FRESH.equals(state)) return Palette.FRESH;
+        if (SensorState.STALE.equals(state)) return Palette.STALE;
         return Palette.NO_DATA;
+    }
+
+    static String stateLabel(String state) {
+        if (SensorState.FRESH.equals(state)) return "최신";
+        if (SensorState.STALE.equals(state)) return "오래됨";
+        return "값 없음";
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -503,7 +590,7 @@ public final class SensorMapView extends View {
         canvas.save();
         canvas.clipPath(frame);
         canvas.drawPath(frame, background);
-        boolean drawn = campus != null && !sensors.isEmpty();
+        boolean drawn = campus != null && !sensors.isEmpty() && xPerDegree != 0;
         if (drawn) {
             drawCampus(canvas);
         } else {
@@ -533,15 +620,14 @@ public final class SensorMapView extends View {
         if (userLat != null && userLng != null && userX >= 0 && userX <= getWidth()
                 && userY >= 0 && userY <= getHeight()) {
             user.setAlpha(60);
-            canvas.drawCircle(userX, userY, Ui.dp(getContext(), 14), user);
+            canvas.drawCircle(userX, userY, dot + Ui.dp(getContext(), 8), user);
             user.setAlpha(255);
-            canvas.drawCircle(userX, userY, Ui.dp(getContext(), 6), user);
-            canvas.drawCircle(userX, userY, Ui.dp(getContext(), 6), outline);
+            canvas.drawCircle(userX, userY, dot, user);
+            canvas.drawCircle(userX, userY, dot, outline);
         }
 
         int count = Math.min(sensors.size(), xs.length);
         int selectedIndex = -1;
-        float dot = Ui.dp(getContext(), 6);
         // Every sensor gets a colored dot, so dense areas stay readable.
         for (int i = 0; i < count; i++) {
             Sensor sensor = sensors.get(i);
@@ -581,11 +667,11 @@ public final class SensorMapView extends View {
                 float nameTop = ys[i] + dot + Ui.dp(getContext(), 2);
                 placed[placedCount++].set(xs[i] - half, nameTop, xs[i] + half, nameTop + Ui.dp(getContext(), 16));
             } else if (names) {
-                drawName(canvas, i, dot);
+                drawName(canvas, i);
             }
         }
         if (selectedIndex >= 0) {
-            drawName(canvas, selectedIndex, dot); // last, so no tag covers it
+            drawName(canvas, selectedIndex); // last, so no tag covers it
         }
         drawButtons(canvas);
         canvas.restore();
@@ -614,6 +700,9 @@ public final class SensorMapView extends View {
     }
 
     private void drawCampus(Canvas canvas) {
+        canvas.save();
+        canvas.translate(x(fitLng), y(fitLat));
+        canvas.scale((float) pixelsPerMeter, (float) pixelsPerMeter);
         canvas.drawPath(campusPaths[CampusMap.GREEN], campusPaints[CampusMap.GREEN]);
         canvas.drawPath(campusPaths[CampusMap.WATER], campusPaints[CampusMap.WATER]);
         canvas.drawPath(campusPaths[CampusMap.ROAD_SERVICE], campusPaints[CampusMap.ROAD_SERVICE]);
@@ -621,29 +710,32 @@ public final class SensorMapView extends View {
         canvas.drawPath(campusPaths[CampusMap.ROAD_MAIN], campusPaints[CampusMap.ROAD_MAIN]);
         canvas.drawPath(campusPaths[CampusMap.BUILDING], campusPaints[CampusMap.BUILDING]);
         canvas.drawPath(campusPaths[CampusMap.BUILDING], buildingEdge);
+        canvas.restore();
         // Main building names, skipping any that would be cut off at the edge or cover a sensor's tag and
         // name (drawn later, on top) or another building name.
-        labelBoxes.clear();
+        int boxes = 0;
         float half = Ui.dp(getContext(), 7);
         float gap = Ui.dp(getContext(), 4);
-        labelBoxes.add(new RectF(zoomInBox.left, zoomInBox.top, zoomInBox.right, locateBox.bottom)); // buttons
+        labelBoxes[boxes++].set(zoomInBox.left, zoomInBox.top, zoomInBox.right, locateBox.bottom); // buttons
         float sensorHalf = Ui.dp(getContext(), 56);
-        float dot = Ui.dp(getContext(), 6);
+        float nameBottom = dot + Ui.dp(getContext(), 18);
         for (int i = 0; i < Math.min(sensors.size(), xs.length); i++) {
-            labelBoxes.add(new RectF(xs[i] - sensorHalf, ys[i] - tagHeight - dot,
-                    xs[i] + sensorHalf, ys[i] + dot + Ui.dp(getContext(), 18)));
+            labelBoxes[boxes++].set(xs[i] - sensorHalf, ys[i] - tagHeight - dot, xs[i] + sensorHalf, ys[i] + nameBottom);
         }
-        for (CampusMap.Label item : campus.labels) {
+        for (int n = 0; n < labelHalfWidths.length; n++) {
+            CampusMap.Label item = campus.labels.get(n);
             float lx = x(item.lng);
             float ly = y(item.lat);
-            float halfWidth = campusLabel.measureText(item.name) / 2;
-            RectF box = new RectF(lx - halfWidth - gap, ly - half - gap, lx + halfWidth + gap, ly + half + gap);
-            if (box.left < 0 || box.right > getWidth() || box.top < 0 || box.bottom > getHeight()) {
+            float left = lx - labelHalfWidths[n] - gap;
+            float right = lx + labelHalfWidths[n] + gap;
+            float top = ly - half - gap;
+            float bottom = ly + half + gap;
+            if (left < 0 || right > getWidth() || top < 0 || bottom > getHeight()) {
                 continue;
             }
             boolean clear = true;
-            for (RectF other : labelBoxes) {
-                if (RectF.intersects(box, other)) {
+            for (int k = 0; k < boxes; k++) {
+                if (labelBoxes[k].intersects(left, top, right, bottom)) {
                     clear = false;
                     break;
                 }
@@ -651,7 +743,7 @@ public final class SensorMapView extends View {
             if (!clear) {
                 continue;
             }
-            labelBoxes.add(box);
+            labelBoxes[boxes++].set(left, top, right, bottom);
             float baseline = ly - (campusLabel.descent() + campusLabel.ascent()) / 2;
             canvas.drawText(item.name, lx, baseline, campusHalo);
             canvas.drawText(item.name, lx, baseline, campusLabel);
@@ -665,7 +757,7 @@ public final class SensorMapView extends View {
         canvas.drawText(CampusMap.CREDIT, right, bottom, credit);
     }
 
-    private void drawName(Canvas canvas, int i, float dot) {
+    private void drawName(Canvas canvas, int i) {
         float y = ys[i] + dot + Ui.dp(getContext(), 14);
         canvas.drawText(sensors.get(i).name, xs[i], y, halo);
         canvas.drawText(sensors.get(i).name, xs[i], y, label);
@@ -683,11 +775,12 @@ public final class SensorMapView extends View {
         return false;
     }
 
+    private static final double[] SCALE_STEPS = {20, 50, 100, 200, 500, 1000, 2000};
+
     private void drawScale(Canvas canvas) {
-        double[] steps = {20, 50, 100, 200, 500, 1000, 2000};
         double target = Ui.dp(getContext(), 72) * metersPerPixel;
-        double meters = steps[0];
-        for (double candidate : steps) {
+        double meters = SCALE_STEPS[0];
+        for (double candidate : SCALE_STEPS) {
             if (candidate <= target) {
                 meters = candidate;
             }
@@ -713,7 +806,7 @@ public final class SensorMapView extends View {
                 resyncDrag = false;
                 leftToPage = false;
                 // Zoomed in, every drag moves the map; otherwise an up-down drag still scrolls the page.
-                if (moved()) {
+                if (zoom > 1f) {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
                 return true;
@@ -737,8 +830,8 @@ public final class SensorMapView extends View {
                     return true;
                 }
                 if (!dragging && Math.hypot(x - downX, y - downY) > touchSlop) {
-                    if (!moved() && Math.abs(y - downY) > Math.abs(x - downX)) {
-                        // Not zoomed in: a mostly vertical drag is a page scroll, not a pan.
+                    // Not zoomed in (even after a sideways pan): a mostly vertical drag scrolls the page.
+                    if (zoom <= 1f && Math.abs(y - downY) > Math.abs(x - downX)) {
                         leftToPage = true;
                         return true;
                     }
@@ -754,6 +847,8 @@ public final class SensorMapView extends View {
             case MotionEvent.ACTION_UP:
                 if (!dragging && !pinched && !leftToPage) {
                     tap(x, y, event.getEventTime());
+                } else if (dragging || pinched) {
+                    announceChange();
                 }
                 performClick();
                 return true;
@@ -765,55 +860,341 @@ public final class SensorMapView extends View {
     }
 
     private void tap(float x, float y, long time) {
-        float buttonSlop = Ui.dp(getContext(), 6);
-        if (!sensors.isEmpty() && grown(zoomInBox, buttonSlop).contains(x, y)) {
-            zoomAround(getWidth() / 2f, getHeight() / 2f, zoom * ZOOM_STEP);
+        int button = buttonAt(x, y);
+        if (button != NONE) {
+            press(button);
             return;
         }
-        if (!sensors.isEmpty() && grown(zoomOutBox, buttonSlop).contains(x, y)) {
-            if (zoom / ZOOM_STEP <= 1f) {
-                resetView();
-            } else {
-                zoomAround(getWidth() / 2f, getHeight() / 2f, zoom / ZOOM_STEP);
-            }
-            return;
-        }
-        if (canLocate() && grown(locateBox, buttonSlop).contains(x, y)) {
-            locate();
+        Sensor hit = sensorAt(x, y);
+        if (hit != null) {
+            // A marker tap always selects, even right after another tap close by.
+            lastTapAt = 0;
+            pick(hit);
             return;
         }
         boolean doubleTap = time - lastTapAt < ViewConfiguration.getDoubleTapTimeout()
-                && Math.hypot(x - lastTapX, y - lastTapY) < Ui.dp(getContext(), 40);
+                && Math.hypot(x - lastTapX, y - lastTapY) < doubleTapRadius;
         lastTapAt = time;
         lastTapX = x;
         lastTapY = y;
         if (doubleTap && moved()) {
             lastTapAt = 0;
             resetView();
-            return;
+            announceChange();
         }
-        float best = Ui.dp(getContext(), 32);
-        Sensor hit = null;
+    }
+
+    private static final int NONE = Integer.MIN_VALUE;
+    private static final int ID_ZOOM_IN = 1;
+    private static final int ID_ZOOM_OUT = 2;
+    private static final int ID_LOCATE = 3;
+    /** Virtual view id of sensor i is ID_SENSOR + i. */
+    private static final int ID_SENSOR = 100;
+
+    private int buttonAt(float x, float y) {
+        if (sensors.isEmpty()) {
+            return NONE;
+        }
+        if (contains(zoomInBox, buttonSlop, x, y)) return ID_ZOOM_IN;
+        if (contains(zoomOutBox, buttonSlop, x, y)) return ID_ZOOM_OUT;
+        if (canLocate() && contains(locateBox, buttonSlop, x, y)) return ID_LOCATE;
+        return NONE;
+    }
+
+    private static boolean contains(RectF box, float slop, float x, float y) {
+        return x >= box.left - slop && x < box.right + slop && y >= box.top - slop && y < box.bottom + slop;
+    }
+
+    private int sensorIndexAt(float x, float y) {
+        float best = hitRadius;
+        int hit = -1;
         for (int i = 0; i < sensors.size() && i < xs.length; i++) {
             float distance = (float) Math.hypot(x - xs[i], y - ys[i]);
             if (distance < best) {
                 best = distance;
-                hit = sensors.get(i);
+                hit = i;
             }
         }
-        if (hit != null) {
-            select(hit);
-            if (listener != null) {
-                listener.onSelect(hit);
-            }
-        }
+        return hit;
     }
 
-    private static RectF grown(RectF box, float by) {
-        return new RectF(box.left - by, box.top - by, box.right + by, box.bottom + by);
+    private Sensor sensorAt(float x, float y) {
+        int index = sensorIndexAt(x, y);
+        return index < 0 ? null : sensors.get(index);
+    }
+
+    private void press(int button) {
+        if (button == ID_ZOOM_IN) {
+            zoomAround(getWidth() / 2f, getHeight() / 2f, zoom * ZOOM_STEP);
+        } else if (button == ID_ZOOM_OUT) {
+            zoomAround(getWidth() / 2f, getHeight() / 2f, zoom / ZOOM_STEP);
+        } else if (button == ID_LOCATE) {
+            locate();
+        }
+        announceChange();
+    }
+
+    private void pick(Sensor sensor) {
+        select(sensor);
+        if (listener != null) {
+            listener.onSelect(sensor);
+        }
     }
 
     @Override public boolean performClick() {
         return super.performClick();
+    }
+
+    /** Redraws and tells accessibility services the markers may have moved. */
+    private void changed() {
+        invalidate();
+        announceChange();
+    }
+
+    // ---- Accessibility: buttons and markers as virtual views ----
+
+    private int focusedNode = NONE;
+    private int hoveredNode = NONE;
+
+    @Override public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+        if (nodes == null) {
+            nodes = new MapNodes();
+        }
+        return nodes;
+    }
+
+    private boolean accessibilityOn() {
+        return accessibility != null && accessibility.isEnabled();
+    }
+
+    private void announceChange() {
+        ViewParent parent = getParent();
+        if (!accessibilityOn() || parent == null) {
+            return;
+        }
+        AccessibilityEvent event = newEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        event.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+        event.setSource(this);
+        parent.requestSendAccessibilityEvent(this, event);
+    }
+
+    @SuppressWarnings("deprecation") // new AccessibilityEvent(int) needs API 30; minSdk is 26
+    private static AccessibilityEvent newEvent(int type) {
+        return AccessibilityEvent.obtain(type);
+    }
+
+    /** The virtual views shown now: the buttons, then each marker inside the map. */
+    private List<Integer> nodeIds() {
+        List<Integer> ids = new ArrayList<>();
+        if (sensors.isEmpty() || xPerDegree == 0) {
+            return ids;
+        }
+        ids.add(ID_ZOOM_IN);
+        ids.add(ID_ZOOM_OUT);
+        if (canLocate()) {
+            ids.add(ID_LOCATE);
+        }
+        for (int i = 0; i < sensors.size() && i < xs.length; i++) {
+            if (xs[i] >= 0 && xs[i] <= getWidth() && ys[i] >= 0 && ys[i] <= getHeight()) {
+                ids.add(ID_SENSOR + i);
+            }
+        }
+        return ids;
+    }
+
+    private Rect nodeBounds(int id) {
+        RectF box;
+        if (id == ID_ZOOM_IN) {
+            box = zoomInBox;
+        } else if (id == ID_ZOOM_OUT) {
+            box = zoomOutBox;
+        } else if (id == ID_LOCATE) {
+            box = locateBox;
+        } else {
+            int i = id - ID_SENSOR;
+            if (i < 0 || i >= sensors.size() || i >= xs.length) {
+                return null;
+            }
+            box = new RectF(xs[i] - hitRadius * 0.7f, ys[i] - tagHeight - dot, xs[i] + hitRadius * 0.7f, ys[i] + dot * 2);
+        }
+        Rect bounds = new Rect((int) (box.left - buttonSlop), (int) (box.top - buttonSlop),
+                (int) (box.right + buttonSlop), (int) (box.bottom + buttonSlop));
+        return bounds.intersect(0, 0, getWidth(), getHeight()) ? bounds : null;
+    }
+
+    private CharSequence nodeLabel(int id) {
+        if (id == ID_ZOOM_IN) return "지도 확대";
+        if (id == ID_ZOOM_OUT) return moved() ? "지도 축소" : "지도 축소, 처음 화면";
+        if (id == ID_LOCATE) return "내 위치로 이동";
+        Sensor sensor = sensors.get(id - ID_SENSOR);
+        return sensor.name + ", " + (sensor.temperatureC == null ? "기온 값 없음" : Format.temp(sensor.temperatureC))
+                + ", " + stateLabel(sensor.state);
+    }
+
+    private boolean isNode(int id) {
+        return nodeIds().contains(id);
+    }
+
+    private void sendNodeEvent(int id, int type) {
+        ViewParent parent = getParent();
+        if (!accessibilityOn() || parent == null || !isNode(id)) {
+            return;
+        }
+        AccessibilityEvent event = newEvent(type);
+        event.setPackageName(getContext().getPackageName());
+        event.setClassName(Button.class.getName());
+        event.setSource(this, id);
+        event.setEnabled(true);
+        event.getText().add(nodeLabel(id));
+        parent.requestSendAccessibilityEvent(this, event);
+    }
+
+    private boolean clickNode(int id) {
+        if (!isNode(id)) {
+            return false;
+        }
+        if (id >= ID_SENSOR) {
+            pick(sensors.get(id - ID_SENSOR));
+        } else {
+            press(id);
+        }
+        sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_CLICKED);
+        return true;
+    }
+
+    /** With touch exploration on, the node under the finger gets hover events, so TalkBack reads it. */
+    @Override public boolean dispatchHoverEvent(MotionEvent event) {
+        if (!accessibilityOn() || !accessibility.isTouchExplorationEnabled()) {
+            return super.dispatchHoverEvent(event);
+        }
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_HOVER_ENTER:
+            case MotionEvent.ACTION_HOVER_MOVE: {
+                int id = nodeAt(event.getX(), event.getY());
+                setHovered(id);
+                return id != NONE || super.dispatchHoverEvent(event);
+            }
+            case MotionEvent.ACTION_HOVER_EXIT:
+                if (hoveredNode != NONE) {
+                    setHovered(NONE);
+                    return true;
+                }
+                return super.dispatchHoverEvent(event);
+            default:
+                return super.dispatchHoverEvent(event);
+        }
+    }
+
+    private int nodeAt(float x, float y) {
+        int button = buttonAt(x, y);
+        if (button != NONE) {
+            return button;
+        }
+        int index = sensorIndexAt(x, y);
+        return index < 0 ? NONE : ID_SENSOR + index;
+    }
+
+    private void setHovered(int id) {
+        if (hoveredNode == id) {
+            return;
+        }
+        int previous = hoveredNode;
+        hoveredNode = id;
+        if (id != NONE) {
+            sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+        }
+        if (previous != NONE) {
+            sendNodeEvent(previous, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+        }
+    }
+
+    private final class MapNodes extends AccessibilityNodeProvider {
+        @Override public AccessibilityNodeInfo createAccessibilityNodeInfo(int id) {
+            if (id == HOST_VIEW_ID) {
+                AccessibilityNodeInfo info = newInfo(SensorMapView.this);
+                onInitializeAccessibilityNodeInfo(info);
+                for (int child : nodeIds()) {
+                    info.addChild(SensorMapView.this, child);
+                }
+                return info;
+            }
+            Rect bounds = isNode(id) ? nodeBounds(id) : null;
+            if (bounds == null) {
+                return null;
+            }
+            AccessibilityNodeInfo info = newInfo(SensorMapView.this, id);
+            info.setPackageName(getContext().getPackageName());
+            info.setClassName(Button.class.getName());
+            info.setParent(SensorMapView.this);
+            info.setContentDescription(nodeLabel(id));
+            setBoundsInParent(info, bounds);
+            int[] origin = new int[2];
+            getLocationOnScreen(origin);
+            Rect screen = new Rect(bounds);
+            screen.offset(origin[0], origin[1]);
+            info.setBoundsInScreen(screen);
+            info.setVisibleToUser(true);
+            info.setEnabled(id != ID_ZOOM_OUT || moved());
+            info.setClickable(true);
+            info.setFocusable(true);
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+            if (id >= ID_SENSOR) {
+                Sensor sensor = sensors.get(id - ID_SENSOR);
+                info.setSelected(selected != null && selected.id.equals(sensor.id));
+            }
+            if (focusedNode == id) {
+                info.setAccessibilityFocused(true);
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
+            } else {
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS);
+            }
+            return info;
+        }
+
+        @Override public boolean performAction(int id, int action, Bundle arguments) {
+            if (id == HOST_VIEW_ID) {
+                return performAccessibilityAction(action, arguments);
+            }
+            switch (action) {
+                case AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS:
+                    if (focusedNode == id || !isNode(id)) {
+                        return false;
+                    }
+                    if (focusedNode != NONE) {
+                        sendNodeEvent(focusedNode, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                    }
+                    focusedNode = id;
+                    invalidate();
+                    sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+                    return true;
+                case AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS:
+                    if (focusedNode != id) {
+                        return false;
+                    }
+                    focusedNode = NONE;
+                    invalidate();
+                    sendNodeEvent(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                    return true;
+                case AccessibilityNodeInfo.ACTION_CLICK:
+                    return clickNode(id);
+                default:
+                    return false;
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation") // the View constructors of AccessibilityNodeInfo need API 30
+    private static AccessibilityNodeInfo newInfo(View host) {
+        return AccessibilityNodeInfo.obtain(host);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static AccessibilityNodeInfo newInfo(View host, int virtualId) {
+        return AccessibilityNodeInfo.obtain(host, virtualId);
+    }
+
+    @SuppressWarnings("deprecation") // still read by older TalkBack versions
+    private static void setBoundsInParent(AccessibilityNodeInfo info, Rect bounds) {
+        info.setBoundsInParent(bounds);
     }
 }
