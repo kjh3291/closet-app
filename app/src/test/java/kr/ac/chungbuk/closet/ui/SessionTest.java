@@ -44,4 +44,17 @@ public class SessionTest {
         assertFalse(prefs.contains("styles"));
         assertEquals("", prefs.getString("token", ""));
     }
+
+    /** A 학번 login or sign-up keeps only the new token, so step 2 asks for the setup again. */
+    @Test public void startingAnAccountKeepsOnlyTheNewToken() {
+        PendingRequestIdTest.FakePrefs prefs = new PendingRequestIdTest.FakePrefs();
+        prefs.values.put("token", "old-token");
+        prefs.values.put("styles", "[\"CASUAL\"]");
+        prefs.values.put("bmi_band", "NORMAL");
+        prefs.values.put(CollectionUpload.PENDING, "{}");
+
+        assertTrue(Session.startAccount(prefs, "new-token"));
+
+        assertEquals(java.util.Map.of("token", "new-token"), prefs.values);
+    }
 }

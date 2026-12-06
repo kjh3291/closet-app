@@ -86,6 +86,14 @@ public final class Session {
         return cleared;
     }
 
+    /**
+     * Start of a 학번 login or sign-up: only the new token is left, so nothing of an earlier account
+     * (setup, pending requests, feedback day) carries over and step 2 asks for the setup again.
+     */
+    public static boolean startAccount(SharedPreferences storage, String token) {
+        return storage.edit().clear().putString("token", token).commit();
+    }
+
     /** Every key in the per-server account storage: token, setup, pending requests, feedback day. */
     public static boolean clearAccount(SharedPreferences storage) {
         return storage.edit().clear().commit();
