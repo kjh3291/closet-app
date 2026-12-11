@@ -14,6 +14,7 @@ import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -28,12 +29,16 @@ import kr.ac.chungbuk.closet.collect.CollectResult;
 import kr.ac.chungbuk.closet.collect.CollectResultActivity;
 import kr.ac.chungbuk.closet.collect.CollectionUpload;
 import kr.ac.chungbuk.closet.home.HomeActivity;
+import kr.ac.chungbuk.closet.home.MapSensors;
+import kr.ac.chungbuk.closet.home.PersonalPlaces;
+import kr.ac.chungbuk.closet.home.SensorMapView;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput;
 import kr.ac.chungbuk.closet.onboarding.ProfileInput.Style;
 import kr.ac.chungbuk.closet.onboarding.SetupForm;
 import kr.ac.chungbuk.closet.onboarding.StartRoute;
 import kr.ac.chungbuk.closet.onboarding.StudentId;
 import kr.ac.chungbuk.closet.ui.Palette;
+import kr.ac.chungbuk.closet.ui.ScreenCache;
 import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Sheet;
@@ -49,7 +54,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -109,7 +116,9 @@ public final class MainActivity extends Activity {
             }
         } else {
             StartRoute route = StartRoute.of(!storage.getString("token", "").isEmpty(),
-                    storage.contains("styles"), SCREEN_SETUP.equals(screen));
+                    storage.contains("styles"), SCREEN_SETUP.equals(screen),
+                    StartRoute.placesPending(storage.contains(StartRoute.PLACES_DONE),
+                            storage.getBoolean(StartRoute.PLACES_DONE, false)));
             if (route == StartRoute.LOGIN) {
                 showLogin();
                 if (getIntent().getBooleanExtra(EXTRA_LOGGED_OUT, false) && savedInstanceState == null) {
@@ -118,6 +127,8 @@ public final class MainActivity extends Activity {
                 }
             } else if (route == StartRoute.SETUP) {
                 showSetup(Entry.RESUMED);
+            } else if (route == StartRoute.PLACES) {
+                showPlaces(true, Entry.RESUMED);
             } else {
                 openHome();
             }
@@ -143,8 +154,21 @@ public final class MainActivity extends Activity {
     }
 
     private void startScreen(String title) {
-        frame = ScreenFrame.install(this, null, 120, false);
-        frame.heroContent.addView(Ui.heroTitle(this, title));
+        startScreen(title, null);
+    }
+
+    /** A start step shows "1/3"·"2/3"·"3/3" under its title. */
+    private void startScreen(String title, StartRoute step) {
+        String progress = step == null ? null : step.progress();
+        frame = ScreenFrame.install(this, null, progress == null ? 120 : 150, false);
+        LinearLayout hero = Ui.column(this);
+        hero.addView(Ui.heroTitle(this, title));
+        if (progress != null) {
+            TextView sub = Ui.heroSub(this, progress);
+            sub.setContentDescription("시작 설정 3단계 중 " + (step.ordinal() + 1) + "단계");
+            hero.addView(Ui.top(this, sub, 6));
+        }
+        frame.heroContent.addView(hero);
         screen = frame.card;
     }
 
@@ -214,7 +238,7 @@ public final class MainActivity extends Activity {
         addStudentFields(account);
         EditText studentId = account[0];
         EditText pin = account[1];
-        text("서버에는 체형 구간과 입력한 학번, 암호화한 PIN만 저장돼요.", 16);
+        text(PRIVACY, 16);
         ProfileInput.BmiBand[] savedBand = {loadBmiBand()};
         String[] registeredStudentId = {null};
         TextView current = text("현재 체형 구간과 보정값을 확인하는 중…", 16);
@@ -231,6 +255,7 @@ public final class MainActivity extends Activity {
                 showCollect("");
             }
         });
+        secondaryButton("자주 가는 곳", () -> showPlaces(false, Entry.RESUMED));
         Button logout = secondaryButton("로그아웃", () -> confirmLogout(registeredStudentId[0]));
         save.setOnClickListener(view -> {
             try {
@@ -269,12 +294,21 @@ public final class MainActivity extends Activity {
     /** How the user reached the start setup, for the notice on home. Kept in memory only. */
     private enum Entry { JOINED, LOGGED_IN, RESUMED }
 
+    /** Setup and settings: what the server keeps and what it works out (spec v2.1 §5). */
+    private static final String PRIVACY =
+            "서버에는 체형 구간, 학번, 암호화한 PIN, 자주 가는 곳이 저장되고, 수집 기록으로 자주 가는 곳을 추정해요";
+
+    private static String entryNotice(Entry entry) {
+        return entry == Entry.JOINED ? "가입했어요."
+                : entry == Entry.LOGGED_IN ? "학번으로 로그인했어요." : "설정을 저장했어요.";
+    }
+
     /**
      * Start step 1 (no token): 학번·PIN, then [로그인] (A17) or [가입하기] (A1 → A16). Both go on to
      * {@link #showSetup}; nothing is stored as set up until its [저장] succeeds.
      */
     private void showLogin() {
-        startScreen("로그인");
+        startScreen("로그인", StartRoute.LOGIN);
         text("학번과 PIN을 입력해 주세요.", 16);
         EditText studentId = digitsInput("학번", "학번 (10자리)", 10, false);
         EditText pin = digitsInput("PIN", "PIN 4자리", 4, true);
@@ -309,10 +343,10 @@ public final class MainActivity extends Activity {
      * and the collection permissions are all required (SetupForm), then [저장] sends A2.
      */
     private void showSetup(Entry entry) {
-        startScreen("시작 설정");
+        startScreen("시작 설정", StartRoute.SETUP);
         text("주변 센서를 찾으려면 블루투스와 정확한 위치 권한이 필요해요.", 16);
         secondaryButton("수집 권한 확인", this::requestBlePermissions);
-        text("서버에는 체형 구간과 학번, 암호화한 PIN만 저장돼요.", 16);
+        text(PRIVACY, 16);
         EditText height = decimalInput("키 (cm)");
         EditText weight = decimalInput("체중 (kg)");
         List<Style> selected = addStylePicker();
@@ -342,18 +376,17 @@ public final class MainActivity extends Activity {
         });
     }
 
-    /** A2 with the start setup. A 401 means the new token is already gone: back to step 1. */
+    /**
+     * A2 with the start setup, then step 3. places_done is stored false first, so a restart before step 3
+     * is left opens it again. A 401 means the new token is already gone: back to step 1.
+     */
     private void saveSetup(JSONObject request, Entry entry, Button save) {
         NETWORK.execute(() -> {
             try {
                 api.updateProfile(storage.getString("token", ""), request);
+                storage.edit().putBoolean(StartRoute.PLACES_DONE, false).commit();
                 storeSetup(request);
-                String notice = entry == Entry.JOINED ? "가입했어요."
-                        : entry == Entry.LOGGED_IN ? "학번으로 로그인했어요." : "설정을 저장했어요.";
-                onScreen(() -> {
-                    HomeActivity.noticeOnOpen(notice);
-                    openHome();
-                });
+                onScreen(() -> showPlaces(true, entry));
             } catch (IOException | JSONException e) {
                 onScreen(() -> {
                     if (!Session.restartIfUnauthorized(this, e)) {
@@ -363,6 +396,180 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    /** Views of the 자주 가는 곳 screen, filled once A3 and A5 arrived. */
+    private static final class PlacesScreen {
+        LinearLayout card;
+        SensorMapView map;
+        TextView line;
+        LinearLayout chips;
+        Button done;
+        Button retry;
+        /** [건너뛰기]·[이전] or [돌아가기], disabled while A18 runs. */
+        final List<Button> leave = new ArrayList<>();
+        Map<String, String> names = new HashMap<>();
+    }
+
+    /**
+     * Start step 3 ({@code onboarding}) or U10 "자주 가는 곳": the A5 sensors without test sensors on the
+     * map, no user location (so no collection circle), a tap chooses or un-chooses a marker and the chips
+     * below remove one. Step 3 [완료] sends A18 and goes home whatever A18 answers; [건너뛰기] goes home;
+     * [이전] goes back to step 2. In settings [저장] sends A18 (an empty list clears) and stays on errors.
+     */
+    private void showPlaces(boolean onboarding, Entry entry) {
+        startScreen("자주 가는 곳", onboarding ? StartRoute.PLACES : null);
+        text(PersonalPlaces.GUIDE, 16);
+        text("지도에서 센서를 누르면 고르고, 다시 누르면 빠져요.", 16);
+        PlacesScreen view = new PlacesScreen();
+        view.card = screen;
+        view.map = new SensorMapView(this);
+        view.map.setMultiSelect(ids -> renderChosen(view, ids));
+        screen.addView(view.map, Ui.lp(Ui.MATCH, Ui.dp(this, 280)));
+        Ui.top(this, view.map, 12);
+        view.line = text("", 16);
+        view.line.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        view.chips = Ui.row(this);
+        chipScroll.addView(view.chips);
+        screen.addView(Ui.top(this, chipScroll, 8));
+        status = text("지도를 불러오는 중…", 16);
+        view.done = button(onboarding ? "완료" : "저장", () -> savePlaces(view, onboarding, entry));
+        view.done.setEnabled(false);
+        view.retry = secondaryButton("다시 불러오기", () -> loadPlaces(view, onboarding, entry));
+        view.retry.setVisibility(View.GONE);
+        if (onboarding) {
+            view.leave.add(secondaryButton("건너뛰기", () -> finishStart(entryNotice(entry))));
+            view.leave.add(secondaryButton("이전", () -> showSetup(entry)));
+        } else {
+            view.leave.add(secondaryButton("돌아가기", this::showProfile));
+        }
+        renderChosen(view, new ArrayList<>());
+        loadPlaces(view, onboarding, entry);
+    }
+
+    /** "고른 곳: 4번 · 7번" and one chip with × per chosen sensor. */
+    private void renderChosen(PlacesScreen view, List<String> ids) {
+        view.line.setText(PersonalPlaces.chosenLine(ids, view.names));
+        view.chips.removeAllViews();
+        for (String id : ids) {
+            String name = PersonalPlaces.nameOf(id, view.names);
+            TextView chip = Ui.chip(this, name + "  ×", Palette.RED, Palette.RED_TINT);
+            chip.setMinHeight(Ui.dp(this, 36));
+            chip.setContentDescription(name + " 빼기");
+            chip.setOnClickListener(tapped -> {
+                List<String> left = view.map.chosen();
+                left.remove(id);
+                view.map.setChosen(left);
+                renderChosen(view, left);
+            });
+            LinearLayout.LayoutParams params = Ui.lp(Ui.WRAP, Ui.WRAP);
+            params.setMarginEnd(Ui.dp(this, 6));
+            view.chips.addView(chip, params);
+        }
+    }
+
+    /**
+     * A3 then A5. A3 without favorite_sensor_ids is a server that cannot store places (older or rolled
+     * back): step 3 is left for home at once, settings say so. The stored places that are on the map now
+     * are chosen to begin with.
+     */
+    private void loadPlaces(PlacesScreen view, boolean onboarding, Entry entry) {
+        view.retry.setVisibility(View.GONE);
+        view.done.setEnabled(false);
+        status.setText("지도를 불러오는 중…");
+        NETWORK.execute(() -> {
+            try {
+                String token = storage.getString("token", "");
+                List<String> stored = ClosetApi.favoriteSensorIds(api.getProfile(token));
+                if (StartRoute.afterSetup(stored != null) == StartRoute.HOME) {
+                    onScreen(() -> {
+                        if (screen != view.card) {
+                            return;
+                        }
+                        if (onboarding) {
+                            finishStart(entryNotice(entry));
+                        } else {
+                            status.setText("지금 서버에서는 자주 가는 곳을 고를 수 없어요.");
+                        }
+                    });
+                    return;
+                }
+                List<SensorMapView.Sensor> sensors = MapSensors.parse(api.getMap(token), Instant.now(), true);
+                onScreen(() -> {
+                    if (screen != view.card) {
+                        return;
+                    }
+                    view.names = PersonalPlaces.names(sensors);
+                    view.map.setSensors(sensors, null, null);
+                    List<String> chosen = PersonalPlaces.preselect(stored, view.names.keySet());
+                    view.map.setChosen(chosen);
+                    renderChosen(view, chosen);
+                    status.setText(sensors.isEmpty() ? "지금은 고를 수 있는 센서가 없어요." : "");
+                    view.done.setEnabled(true);
+                });
+            } catch (IOException | JSONException e) {
+                onScreen(() -> {
+                    if (screen != view.card || Session.restartIfUnauthorized(this, e)) {
+                        return;
+                    }
+                    status.setText(messageFor(e));
+                    view.retry.setVisibility(View.VISIBLE);
+                });
+            }
+        });
+    }
+
+    /**
+     * A18 with the chosen sensors. Step 3: nothing chosen is the same as [건너뛰기], and a failure of any
+     * kind (a server without A18 answers 404) still goes home, saying the places can be chosen later.
+     * Settings: the home cache is dropped so the next recommendation uses the new places.
+     */
+    private void savePlaces(PlacesScreen view, boolean onboarding, Entry entry) {
+        List<String> ids = view.map.chosen();
+        if (onboarding && ids.isEmpty()) {
+            finishStart(entryNotice(entry));
+            return;
+        }
+        view.done.setEnabled(false);
+        for (Button button : view.leave) {
+            button.setEnabled(false);
+        }
+        status.setText("저장하는 중…");
+        NETWORK.execute(() -> {
+            try {
+                api.updateFavoritePlaces(storage.getString("token", ""), ids);
+                onScreen(() -> {
+                    ScreenCache.clear();
+                    if (onboarding) {
+                        finishStart("자주 가는 곳을 저장했어요.");
+                    } else {
+                        HomeActivity.noticeOnOpen("자주 가는 곳을 저장했어요.");
+                        openHome();
+                    }
+                });
+            } catch (IOException | JSONException e) {
+                onScreen(() -> {
+                    if (onboarding) {
+                        finishStart(PersonalPlaces.LATER);
+                    } else if (screen == view.card && !Session.restartIfUnauthorized(this, e)) {
+                        status.setText(messageFor(e));
+                        view.done.setEnabled(true);
+                        for (Button button : view.leave) {
+                            button.setEnabled(true);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /** Leaves step 3 for good (places_done true) and opens home with the notice. */
+    private void finishStart(String notice) {
+        storage.edit().putBoolean(StartRoute.PLACES_DONE, true).commit();
+        HomeActivity.noticeOnOpen(notice);
+        openHome();
     }
 
     /** A2 body: {"bmi_band", "styles"} in the chosen order. */
