@@ -1,8 +1,15 @@
 package kr.ac.chungbuk.closet.home;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 public class SensorMapViewTest {
     @Test public void keepsTheCenterWhereTheViewStaysOverTheCampus() {
@@ -17,5 +24,28 @@ public class SensorMapViewTest {
         assertEquals(12, SensorMapView.clampBetween(5, 10 + 8, 20 - 8), 1e-9);
         assertEquals(17, SensorMapView.clampBetween(17, 10 + 8, 20 - 8), 1e-9);
         assertEquals(18, SensorMapView.clampBetween(30, 10 + 8, 20 - 8), 1e-9);
+    }
+
+    @Test public void tapChoosesAndTapAgainUnchoosesKeepingTheOrder() {
+        Set<String> chosen = new LinkedHashSet<>();
+        assertTrue(SensorMapView.toggle(chosen, "S4"));
+        assertTrue(SensorMapView.toggle(chosen, "S7"));
+        assertTrue(SensorMapView.toggle(chosen, "S21"));
+        assertEquals(Arrays.asList("S4", "S7", "S21"), new ArrayList<>(chosen));
+        assertFalse(SensorMapView.toggle(chosen, "S7"));
+        assertEquals(Arrays.asList("S4", "S21"), new ArrayList<>(chosen));
+        // Chosen again: it goes to the end.
+        assertTrue(SensorMapView.toggle(chosen, "S7"));
+        assertEquals(Arrays.asList("S4", "S21", "S7"), new ArrayList<>(chosen));
+    }
+
+    @Test public void talkBackReadsChosenMarkers() {
+        SensorMapView.Sensor sensor = new SensorMapView.Sensor("S4", "4번", 36.6, 127.4, 11.0,
+                SensorState.FRESH, "2026-12-11T09:37:00+09:00");
+        assertEquals("4번, 선택됨, 11.0℃, 최신", SensorMapView.markerLabel(sensor, true));
+        assertEquals("4번, 11.0℃, 최신", SensorMapView.markerLabel(sensor, false));
+        SensorMapView.Sensor empty = new SensorMapView.Sensor("S7", "7번", 36.6, 127.4, null,
+                SensorState.NO_DATA, null);
+        assertEquals("7번, 선택됨, 기온 값 없음, 값 없음", SensorMapView.markerLabel(empty, true));
     }
 }

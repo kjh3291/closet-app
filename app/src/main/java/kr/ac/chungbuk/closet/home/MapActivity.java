@@ -29,7 +29,6 @@ import kr.ac.chungbuk.closet.ui.ScreenFrame;
 import kr.ac.chungbuk.closet.ui.Session;
 import kr.ac.chungbuk.closet.ui.Ui;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.time.Instant;
@@ -283,23 +282,7 @@ public final class MapActivity extends Activity {
                 + (synced == null ? "" : " 마지막 동기화 " + KoreanTime.clock(synced)));
 
         sensors.clear();
-        Instant now = Instant.now();
-        JSONArray values = Json.array(map, "sensors");
-        for (int i = 0; i < values.length(); i++) {
-            JSONObject sensor = values.optJSONObject(i);
-            Double lat = Json.num(sensor, "lat");
-            Double lng = Json.num(sensor, "lng");
-            if (sensor == null || lat == null || lng == null) {
-                continue;
-            }
-            String name = Json.str(sensor, "name");
-            String measuredAt = Json.str(sensor, "measured_at");
-            // A kept or unrefreshed map may still say FRESH an hour later; judge it as of now.
-            String state = SensorState.at(sensor.optString("state", SensorState.NO_DATA),
-                    KoreanTime.parse(measuredAt), now);
-            sensors.add(new SensorMapView.Sensor(sensor.optString("id"), name == null ? sensor.optString("id") : name,
-                    lat, lng, Json.num(sensor, "temperature_c"), state, measuredAt));
-        }
+        sensors.addAll(MapSensors.parse(map, Instant.now(), false));
         subtitle.setText("센서 " + sensors.size() + "곳"
                 + (synced == null ? "" : " · " + KoreanTime.clock(synced) + " 동기화"));
         mapView.setSensors(sensors, location == null ? null : location.getLatitude(),
