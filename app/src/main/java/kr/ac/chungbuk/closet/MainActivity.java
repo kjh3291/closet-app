@@ -71,6 +71,11 @@ public final class MainActivity extends Activity {
     /** Set only by our own logout; the text is fixed here so another app opening this screen cannot inject one. */
     private static final String EXTRA_LOGGED_OUT = "kr.ac.chungbuk.closet.LOGGED_OUT";
     private static final String STATE_START_AFTER_PERMISSION = "start_after_ble_permission";
+    /** The 자주 가는 곳 choice (sensor ids only: never the PIN or token), kept over a recreation. */
+    private static final String STATE_PLACES_CHOSEN = "places_chosen";
+    /** The settings 자주 가는 곳 screen was open (step 3 is reopened by StartRoute itself). */
+    private static final String STATE_PLACES_SETTINGS = "places_settings";
+    private static final String STATE_PLACES_ENTRY = "places_entry";
     private static final int BLE_PERMISSION_REQUEST = 1;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
 
@@ -92,6 +97,8 @@ public final class MainActivity extends Activity {
     private boolean retryOnOpen;
     /** A setup button asked for the collection permissions; the user presses it again after granting. */
     private boolean setupAwaitingPermission;
+    /** The 자주 가는 곳 screen last shown (current when {@code screen == places.card}). */
+    private PlacesScreen places;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -102,7 +109,12 @@ public final class MainActivity extends Activity {
         scanner = new BleScanner(this);
         String screen = getIntent().getStringExtra(EXTRA_SCREEN);
         if (SCREEN_SETTINGS.equals(screen)) {
-            showProfile();
+            if (savedInstanceState != null && savedInstanceState.getBoolean(STATE_PLACES_SETTINGS)) {
+                showPlaces(false, Entry.RESUMED);
+                places.restored = savedInstanceState.getStringArrayList(STATE_PLACES_CHOSEN);
+            } else {
+                showProfile();
+            }
         } else if (SCREEN_COLLECT.equals(screen)) {
             targetSensorId = getIntent().getStringExtra(EXTRA_TARGET_SENSOR);
             retryOnOpen = getIntent().getBooleanExtra(EXTRA_RETRY_COLLECTION, false);
@@ -128,7 +140,10 @@ public final class MainActivity extends Activity {
             } else if (route == StartRoute.SETUP) {
                 showSetup(Entry.RESUMED);
             } else if (route == StartRoute.PLACES) {
-                showPlaces(true, Entry.RESUMED);
+                showPlaces(true, savedEntry(savedInstanceState));
+                if (savedInstanceState != null) {
+                    places.restored = savedInstanceState.getStringArrayList(STATE_PLACES_CHOSEN);
+                }
             } else {
                 openHome();
             }
@@ -413,6 +428,12 @@ public final class MainActivity extends Activity {
         List<String> stored = new ArrayList<>();
         /** The stored places chosen when the map arrived: [완료] with all of them taken off clears them. */
         List<String> preselected = new ArrayList<>();
+        boolean onboarding;
+        Entry entry;
+        /** The choice before a recreation; put on the map over the preselection when A5 arrives. */
+        ArrayList<String> restored;
+        /** A3 and A5 arrived and the map holds the choice. */
+        boolean loaded;
     }
 
     /**
@@ -427,6 +448,9 @@ public final class MainActivity extends Activity {
         text("지도에서 센서를 누르면 고르고, 다시 누르면 빠져요.", 16);
         PlacesScreen view = new PlacesScreen();
         view.card = screen;
+        view.onboarding = onboarding;
+        view.entry = entry;
+        places = view;
         view.map = new SensorMapView(this);
         view.map.setMultiSelect(ids -> renderChosen(view, ids));
         screen.addView(view.map, Ui.lp(Ui.MATCH, Ui.dp(this, 280)));
@@ -509,7 +533,10 @@ public final class MainActivity extends Activity {
                     view.map.setSensors(sensors, null, null);
                     view.stored = stored;
                     view.preselected = PersonalPlaces.preselect(stored, view.names.keySet());
-                    List<String> chosen = view.preselected;
+                    List<String> chosen = PersonalPlaces.firstChoice(view.restored, view.preselected,
+                            view.names.keySet());
+                    view.restored = null;
+                    view.loaded = true;
                     view.map.setChosen(chosen);
                     renderChosen(view, chosen);
                     status.setText(sensors.isEmpty() ? "지금은 고를 수 있는 센서가 없어요." : "");
@@ -1048,6 +1075,25 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putBoolean(STATE_START_AFTER_PERMISSION, startAfterPermission);
+        if (places != null && screen == places.card) {
+            ArrayList<String> chosen = places.loaded ? new ArrayList<>(places.map.chosen()) : places.restored;
+            if (chosen != null) {
+                outState.putStringArrayList(STATE_PLACES_CHOSEN, chosen);
+            }
+            outState.putBoolean(STATE_PLACES_SETTINGS, !places.onboarding);
+            outState.putString(STATE_PLACES_ENTRY, places.entry.name());
+        }
+    }
+
+    /** The step 3 entry before a recreation (only its home notice depends on it). */
+    private static Entry savedEntry(Bundle state) {
+        String name = state == null ? null : state.getString(STATE_PLACES_ENTRY);
+        for (Entry entry : Entry.values()) {
+            if (entry.name().equals(name)) {
+                return entry;
+            }
+        }
+        return Entry.RESUMED;
     }
 
     @Override protected void onStop() {

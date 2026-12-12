@@ -112,4 +112,18 @@ public class PersonalPlacesTest {
                 Arrays.asList("S4", "S7"), onMap));
         assertEquals(Arrays.asList("S4"), PersonalPlaces.toSend(Arrays.asList("S4"), null, onMap));
     }
+
+    @Test public void aChoiceKeptOverARecreationWinsOverThePreselection() {
+        List<String> onMap = Arrays.asList("S4", "S7", "S21");
+        List<String> preselected = Arrays.asList("S4", "S7");
+        // No saved choice: the stored places.
+        assertEquals(preselected, PersonalPlaces.firstChoice(null, preselected, onMap));
+        // The user had changed it before the recreation.
+        assertEquals(Arrays.asList("S21", "S4"), PersonalPlaces.firstChoice(
+                new ArrayList<>(Arrays.asList("S21", "S4")), preselected, onMap));
+        // Took everything off: stays empty, not the preselection again.
+        assertEquals(Collections.emptyList(), PersonalPlaces.firstChoice(new ArrayList<>(), preselected, onMap));
+        // A sensor that left the map meanwhile is dropped.
+        assertEquals(Arrays.asList("S7"), PersonalPlaces.firstChoice(Arrays.asList("S7", "S30"), preselected, onMap));
+    }
 }

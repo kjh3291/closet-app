@@ -52,6 +52,19 @@ public final class PersonalPlaces {
     }
 
     /**
+     * What the map shows chosen once it arrives: the choice saved before the screen was recreated (dark
+     * mode, multi-window, process death) when there is one, even an empty one, else the preselection.
+     * A restored id no longer on the map is dropped like a stored one.
+     */
+    public static List<String> firstChoice(List<String> restored, List<String> preselected,
+                                           Collection<String> onMap) {
+        if (restored == null) {
+            return preselected == null ? new ArrayList<>() : new ArrayList<>(preselected);
+        }
+        return preselect(restored, onMap);
+    }
+
+    /**
      * Whether [완료] of step 3 sends A18. Nothing chosen is the same as [건너뛰기] only when nothing was
      * chosen to begin with: a user who had places and took them all off asks the server to clear them.
      */
