@@ -549,8 +549,9 @@ public final class MainActivity extends Activity {
         NETWORK.execute(() -> {
             try {
                 api.updateFavoritePlaces(storage.getString("token", ""), ids);
+                // Here, not in onScreen: that is skipped when the screen is already closing (back pressed).
+                ScreenCache.clear();
                 onScreen(() -> {
-                    ScreenCache.clear();
                     if (onboarding) {
                         finishStart("자주 가는 곳을 저장했어요.");
                     } else {
