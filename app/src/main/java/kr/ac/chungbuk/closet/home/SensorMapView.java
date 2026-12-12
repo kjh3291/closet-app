@@ -370,9 +370,18 @@ public final class SensorMapView extends View {
         return new ArrayList<>(chosen);
     }
 
-    /** Adds the id when it is not chosen, removes it when it is. Returns whether it is chosen now. */
+    /** At most this many chosen sensors: A18 answers 400 INVALID_FIELD for more than 64. */
+    public static final int MAX_CHOSEN = 64;
+
+    /**
+     * Adds the id when it is not chosen, removes it when it is. Returns whether it is chosen now. A new id
+     * beyond {@link #MAX_CHOSEN} is ignored (not chosen).
+     */
     static boolean toggle(Set<String> ids, String id) {
         if (ids.remove(id)) {
+            return false;
+        }
+        if (ids.size() >= MAX_CHOSEN) {
             return false;
         }
         ids.add(id);

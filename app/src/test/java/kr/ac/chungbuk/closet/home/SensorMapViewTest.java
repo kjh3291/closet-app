@@ -39,6 +39,21 @@ public class SensorMapViewTest {
         assertEquals(Arrays.asList("S4", "S21", "S7"), new ArrayList<>(chosen));
     }
 
+    @Test public void toggleIgnoresAChoiceBeyondSixtyFour() {
+        Set<String> chosen = new LinkedHashSet<>();
+        for (int i = 1; i <= SensorMapView.MAX_CHOSEN; i++) {
+            assertTrue(SensorMapView.toggle(chosen, "S" + i));
+        }
+        assertEquals(64, chosen.size());
+        assertFalse(SensorMapView.toggle(chosen, "S65"));
+        assertEquals(64, chosen.size());
+        assertFalse(chosen.contains("S65"));
+        // Un-choosing still works at the cap, and then there is room again.
+        assertFalse(SensorMapView.toggle(chosen, "S3"));
+        assertTrue(SensorMapView.toggle(chosen, "S65"));
+        assertEquals(64, chosen.size());
+    }
+
     @Test public void talkBackReadsChosenMarkers() {
         SensorMapView.Sensor sensor = new SensorMapView.Sensor("S4", "4번", 36.6, 127.4, 11.0,
                 SensorState.FRESH, "2026-12-11T09:37:00+09:00");
