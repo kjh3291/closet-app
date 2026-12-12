@@ -602,9 +602,12 @@ public final class MainActivity extends Activity {
         });
     }
 
-    /** Leaves step 3 for good (places_done true) and opens home with the notice. */
+    /**
+     * Leaves step 3 for good (places_done true) and opens home with the notice. apply(), not commit(), on
+     * the main thread: the in-memory value changes at once, and home and StartRoute read it from there.
+     */
     private void finishStart(String notice) {
-        storage.edit().putBoolean(StartRoute.PLACES_DONE, true).commit();
+        storage.edit().putBoolean(StartRoute.PLACES_DONE, true).apply();
         HomeActivity.noticeOnOpen(notice);
         openHome();
     }
