@@ -73,6 +73,15 @@ public final class PersonalPlaces {
     }
 
     /**
+     * Whether system back may leave the 자주 가는 곳 screen: not while A18 runs, the same rule as the
+     * disabled [완료]/[저장]·[건너뛰기]·[이전]·[돌아가기]. Leaving then would let home load the old
+     * recommendation (settings) or skip places_done (step 3).
+     */
+    public static boolean backAllowed(boolean saving) {
+        return !saving;
+    }
+
+    /**
      * The A18 list: the chosen sensors, then the stored ones that were not on the map (no coordinates in
      * A5, a test sensor), which the user could not see or take off and so are kept. Without duplicates.
      */

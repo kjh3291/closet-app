@@ -1,6 +1,7 @@
 package kr.ac.chungbuk.closet;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -17,6 +18,8 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import kr.ac.chungbuk.closet.api.ClosetApi;
 import kr.ac.chungbuk.closet.ble.BleScanner;
@@ -99,6 +102,11 @@ public final class MainActivity extends Activity {
     private boolean setupAwaitingPermission;
     /** The 자주 가는 곳 screen last shown (current when {@code screen == places.card}). */
     private PlacesScreen places;
+    /**
+     * API 33+: takes system back while A18 of 자주 가는 곳 runs, so it does nothing (with targetSdk 36,
+     * Android 16 sends back here and never calls onBackPressed). Registered only then; null otherwise.
+     */
+    private OnBackInvokedCallback savingBack;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -434,6 +442,8 @@ public final class MainActivity extends Activity {
         ArrayList<String> restored;
         /** A3 and A5 arrived and the map holds the choice. */
         boolean loaded;
+        /** A18 is running: the buttons are disabled and system back is ignored. */
+        boolean saving;
     }
 
     /**
@@ -568,6 +578,7 @@ public final class MainActivity extends Activity {
             return;
         }
         List<String> ids = PersonalPlaces.toSend(chosen, view.stored, view.names.keySet());
+        setSaving(view, true);
         view.done.setEnabled(false);
         for (Button button : view.leave) {
             button.setEnabled(false);
@@ -579,6 +590,7 @@ public final class MainActivity extends Activity {
                 // Here, not in onScreen: that is skipped when the screen is already closing (back pressed).
                 ScreenCache.clear();
                 onScreen(() -> {
+                    setSaving(view, false);
                     if (onboarding) {
                         finishStart("자주 가는 곳을 저장했어요.");
                     } else {
@@ -588,6 +600,7 @@ public final class MainActivity extends Activity {
                 });
             } catch (IOException | JSONException e) {
                 onScreen(() -> {
+                    setSaving(view, false);
                     if (onboarding) {
                         finishStart(PersonalPlaces.LATER);
                     } else if (screen == view.card && !Session.restartIfUnauthorized(this, e)) {
@@ -600,6 +613,45 @@ public final class MainActivity extends Activity {
                 });
             }
         });
+    }
+
+    /**
+     * Marks A18 as running or done and, on API 33+, registers or unregisters the back callback that
+     * ignores system back meanwhile. Main thread only. When the activity closes before A18 answers
+     * (onScreen is then skipped), onDestroy unregisters.
+     */
+    private void setSaving(PlacesScreen view, boolean saving) {
+        view.saving = saving;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (saving && savingBack == null) {
+                savingBack = () -> { };
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_DEFAULT, savingBack);
+            } else if (!saving) {
+                unregisterSavingBack();
+            }
+        }
+    }
+
+    private void unregisterSavingBack() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && savingBack != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(savingBack);
+            savingBack = null;
+        }
+    }
+
+    /**
+     * Below API 33, and on 33~35 where the manifest does not opt into OnBackInvokedCallback, system back
+     * comes here: ignored while A18 of 자주 가는 곳 runs, otherwise the default (other screens unchanged).
+     * Android 16+ does not call this (lint GestureBackNavigation): savingBack covers it there.
+     */
+    @SuppressLint("GestureBackNavigation")
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (places != null && screen == places.card && !PersonalPlaces.backAllowed(places.saving)) {
+            return;
+        }
+        super.onBackPressed();
     }
 
     /**
@@ -1097,6 +1149,11 @@ public final class MainActivity extends Activity {
             }
         }
         return Entry.RESUMED;
+    }
+
+    @Override protected void onDestroy() {
+        unregisterSavingBack();
+        super.onDestroy();
     }
 
     @Override protected void onStop() {

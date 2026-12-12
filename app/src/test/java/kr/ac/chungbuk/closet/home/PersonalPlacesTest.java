@@ -96,6 +96,11 @@ public class PersonalPlacesTest {
         assertTrue(PersonalPlaces.sendsOnDone(Arrays.asList("S4"), Arrays.asList("S4")));
     }
 
+    @Test public void backIsIgnoredOnlyWhileSaving() {
+        assertTrue(PersonalPlaces.backAllowed(false));
+        assertFalse(PersonalPlaces.backAllowed(true));
+    }
+
     @Test public void storedPlacesNotOnTheMapAreKeptWhenSaving() {
         List<String> onMap = Arrays.asList("S4", "S7", "S21");
         // S12 has no coordinates and S901 is a test sensor: neither was shown, so both stay.
