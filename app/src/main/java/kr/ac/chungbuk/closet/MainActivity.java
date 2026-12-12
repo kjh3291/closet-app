@@ -409,6 +409,10 @@ public final class MainActivity extends Activity {
         /** [건너뛰기]·[이전] or [돌아가기], disabled while A18 runs. */
         final List<Button> leave = new ArrayList<>();
         Map<String, String> names = new HashMap<>();
+        /** A3 favorite_sensor_ids as read; the ones not on the map are kept when saving. */
+        List<String> stored = new ArrayList<>();
+        /** The stored places chosen when the map arrived: [완료] with all of them taken off clears them. */
+        List<String> preselected = new ArrayList<>();
     }
 
     /**
@@ -503,11 +507,14 @@ public final class MainActivity extends Activity {
                     }
                     view.names = PersonalPlaces.names(sensors);
                     view.map.setSensors(sensors, null, null);
-                    List<String> chosen = PersonalPlaces.preselect(stored, view.names.keySet());
+                    view.stored = stored;
+                    view.preselected = PersonalPlaces.preselect(stored, view.names.keySet());
+                    List<String> chosen = view.preselected;
                     view.map.setChosen(chosen);
                     renderChosen(view, chosen);
                     status.setText(sensors.isEmpty() ? "지금은 고를 수 있는 센서가 없어요." : "");
-                    view.done.setEnabled(true);
+                    // No sensors: nothing can be chosen, and [저장] would send only what was stored or [].
+                    view.done.setEnabled(!sensors.isEmpty());
                 });
             } catch (IOException | JSONException e) {
                 onScreen(() -> {
@@ -522,16 +529,18 @@ public final class MainActivity extends Activity {
     }
 
     /**
-     * A18 with the chosen sensors. Step 3: nothing chosen is the same as [건너뛰기], and a failure of any
-     * kind (a server without A18 answers 404) still goes home, saying the places can be chosen later.
-     * Settings: the home cache is dropped so the next recommendation uses the new places.
+     * A18 with the chosen sensors and the stored ones that were not on the map. Step 3: nothing chosen
+     * when nothing was chosen to begin with is the same as [건너뛰기] (taking stored places off does send
+     * A18), and a failure of any kind (a server without A18 answers 404) still goes home, saying the places
+     * can be chosen later. Settings: the home cache is dropped so the next recommendation uses the new places.
      */
     private void savePlaces(PlacesScreen view, boolean onboarding, Entry entry) {
-        List<String> ids = view.map.chosen();
-        if (onboarding && ids.isEmpty()) {
+        List<String> chosen = view.map.chosen();
+        if (onboarding && !PersonalPlaces.sendsOnDone(chosen, view.preselected)) {
             finishStart(entryNotice(entry));
             return;
         }
+        List<String> ids = PersonalPlaces.toSend(chosen, view.stored, view.names.keySet());
         view.done.setEnabled(false);
         for (Button button : view.leave) {
             button.setEnabled(false);

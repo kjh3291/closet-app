@@ -84,4 +84,32 @@ public class PersonalPlacesTest {
         // Another notice ("설정을 저장했어요.") is on screen: wait for the next home.
         assertFalse(PersonalPlaces.shouldNotify(false, false, true, true));
     }
+
+    @Test public void doneWithNothingChosenSendsOnlyWhenPlacesWereTakenOff() {
+        List<String> none = new ArrayList<>();
+        // Nothing before, nothing now: same as [건너뛰기].
+        assertFalse(PersonalPlaces.sendsOnDone(none, none));
+        assertFalse(PersonalPlaces.sendsOnDone(null, null));
+        // Stored places all taken off: A18 with [] clears them.
+        assertTrue(PersonalPlaces.sendsOnDone(none, Arrays.asList("S4", "S7")));
+        assertTrue(PersonalPlaces.sendsOnDone(Arrays.asList("S4"), none));
+        assertTrue(PersonalPlaces.sendsOnDone(Arrays.asList("S4"), Arrays.asList("S4")));
+    }
+
+    @Test public void storedPlacesNotOnTheMapAreKeptWhenSaving() {
+        List<String> onMap = Arrays.asList("S4", "S7", "S21");
+        // S12 has no coordinates and S901 is a test sensor: neither was shown, so both stay.
+        assertEquals(Arrays.asList("S21", "S12", "S901"), PersonalPlaces.toSend(Arrays.asList("S21"),
+                Arrays.asList("S4", "S12", "S901"), onMap));
+        // Everything shown was taken off: only the hidden ones remain.
+        assertEquals(Arrays.asList("S12"), PersonalPlaces.toSend(new ArrayList<>(),
+                Arrays.asList("S4", "S12"), onMap));
+        // Cleared with nothing hidden: [] clears on the server.
+        assertEquals(Collections.emptyList(), PersonalPlaces.toSend(new ArrayList<>(),
+                Arrays.asList("S4", "S7"), onMap));
+        // No duplicates, chosen order first.
+        assertEquals(Arrays.asList("S7", "S4"), PersonalPlaces.toSend(Arrays.asList("S7", "S4"),
+                Arrays.asList("S4", "S7"), onMap));
+        assertEquals(Arrays.asList("S4"), PersonalPlaces.toSend(Arrays.asList("S4"), null, onMap));
+    }
 }

@@ -51,6 +51,42 @@ public final class PersonalPlaces {
         return kept;
     }
 
+    /**
+     * Whether [완료] of step 3 sends A18. Nothing chosen is the same as [건너뛰기] only when nothing was
+     * chosen to begin with: a user who had places and took them all off asks the server to clear them.
+     */
+    public static boolean sendsOnDone(List<String> chosen, List<String> preselected) {
+        return !isEmpty(chosen) || !isEmpty(preselected);
+    }
+
+    /**
+     * The A18 list: the chosen sensors, then the stored ones that were not on the map (no coordinates in
+     * A5, a test sensor), which the user could not see or take off and so are kept. Without duplicates.
+     */
+    public static List<String> toSend(List<String> chosen, List<String> stored, Collection<String> onMap) {
+        List<String> ids = new ArrayList<>();
+        if (chosen != null) {
+            for (String id : chosen) {
+                if (!ids.contains(id)) {
+                    ids.add(id);
+                }
+            }
+        }
+        if (stored != null) {
+            Set<String> shown = onMap == null ? new HashSet<>() : new HashSet<>(onMap);
+            for (String id : stored) {
+                if (!shown.contains(id) && !ids.contains(id)) {
+                    ids.add(id);
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static boolean isEmpty(List<String> ids) {
+        return ids == null || ids.isEmpty();
+    }
+
     /** "고른 곳: 4번 · 7번" in the chosen order (names from A5, the id when a name is missing). */
     public static String chosenLine(List<String> ids, Map<String, String> names) {
         if (ids == null || ids.isEmpty()) {
