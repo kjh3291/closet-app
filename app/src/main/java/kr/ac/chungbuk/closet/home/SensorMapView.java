@@ -24,7 +24,10 @@ import kr.ac.chungbuk.closet.ui.Palette;
 import kr.ac.chungbuk.closet.ui.Ui;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Draws sensor coordinates directly (no map SDK or key in the app). Markers show the temperature and are
@@ -38,6 +41,10 @@ import java.util.List;
  *
  * <p>The campus paths are built once per sensor set in meters and drawn through a canvas transform, so a
  * pinch or drag only changes a few numbers instead of rebuilding thousands of points per touch event.
+ *
+ * <p>{@link #setMultiSelect} turns a tap into choosing or un-choosing the marker (the 자주 가는 곳 screen):
+ * chosen markers get a red ring and a checked tag, and TalkBack reads them as "4번, 선택됨". Without it
+ * (the map tab) a tap selects one sensor, as before.
  *
  * <p>TalkBack reaches the +/−, location buttons and every marker on screen as separate buttons through an
  * {@link AccessibilityNodeProvider} (the framework class; the app uses no AndroidX).
@@ -68,6 +75,11 @@ public final class SensorMapView extends View {
         void onSelect(Sensor sensor);
     }
 
+    /** The chosen sensor ids, in the order they were chosen, after a tap changed them. */
+    public interface OnChosen {
+        void onChosen(List<String> ids);
+    }
+
     private static final double MIN_SPAN_M = 300;
     private static final double METERS_PER_DEGREE_LAT = 110_540;
     private static final double METERS_PER_DEGREE_LNG = 111_320;
@@ -84,6 +96,10 @@ public final class SensorMapView extends View {
     private float userY;
     private Sensor selected;
     private OnSelect listener;
+    /** Multi-select mode only: the chosen sensor ids, in the order they were chosen. */
+    private final Set<String> chosen = new LinkedHashSet<>();
+    private boolean multiSelect;
+    private OnChosen chosenListener;
     private double metersPerPixel = 1;
     // Projection set by reproject(): screen x = width / 2 + (lng - centerLng) * xPerDegree, likewise for y.
     private double centerLat;
@@ -162,6 +178,9 @@ public final class SensorMapView extends View {
     private final Paint user = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scale = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Icons checkIcon;
     private final Path frame = new Path();
 
     // Sizes in pixels, worked out once instead of on every frame.
@@ -217,6 +236,11 @@ public final class SensorMapView extends View {
         scale.setTextSize(Ui.dp(context, 10));
         range.setColor(0xFF1F6FA8);
         range.setStrokeWidth(Math.max(1, Ui.dp(context, 1)));
+        ring.setStyle(Paint.Style.STROKE);
+        ring.setStrokeWidth(Ui.dp(context, 2.5f));
+        ring.setColor(Palette.RED);
+        badge.setColor(Palette.RED);
+        checkIcon = Icons.of(context, Icons.Type.CHECK, Palette.WHITE, 10);
 
         campus = CampusMap.load(context);
         int[] colors = new int[CampusMap.BUILDING + 1];
@@ -312,8 +336,60 @@ public final class SensorMapView extends View {
             selected = keep;
         }
         project();
-        setContentDescription("센서 지도, 센서 " + sensors.size() + "곳");
+        describe();
         changed();
+    }
+
+    private void describe() {
+        setContentDescription("센서 지도, 센서 " + sensors.size() + "곳"
+                + (multiSelect ? ", " + chosen.size() + "곳 고름" : ""));
+    }
+
+    /**
+     * Multi-select (자주 가는 곳): a marker tap toggles it in {@link #chosen()} and tells {@code listener}.
+     * The single selection and {@link OnSelect} are not used then.
+     */
+    public void setMultiSelect(OnChosen listener) {
+        multiSelect = true;
+        chosenListener = listener;
+        describe();
+    }
+
+    /** Replaces the chosen sensors (a preselection, or a chip removed below the map). */
+    public void setChosen(Collection<String> ids) {
+        chosen.clear();
+        if (ids != null) {
+            chosen.addAll(ids);
+        }
+        describe();
+        changed();
+    }
+
+    /** The chosen sensor ids, in the order they were chosen. */
+    public List<String> chosen() {
+        return new ArrayList<>(chosen);
+    }
+
+    /** At most this many chosen sensors: A18 answers 400 INVALID_FIELD for more than 64. */
+    public static final int MAX_CHOSEN = 64;
+
+    /**
+     * Adds the id when it is not chosen, removes it when it is. Returns whether it is chosen now. A new id
+     * beyond {@link #MAX_CHOSEN} is ignored (not chosen).
+     */
+    static boolean toggle(Set<String> ids, String id) {
+        if (ids.remove(id)) {
+            return false;
+        }
+        if (ids.size() >= MAX_CHOSEN) {
+            return false;
+        }
+        ids.add(id);
+        return true;
+    }
+
+    private boolean isChosen(Sensor sensor) {
+        return multiSelect && chosen.contains(sensor.id);
     }
 
     /**
@@ -652,37 +728,23 @@ public final class SensorMapView extends View {
             marker.setColor(stateColor(sensor.state));
             canvas.drawCircle(xs[i], ys[i], dot, marker);
             canvas.drawCircle(xs[i], ys[i], dot, outline);
+            if (isChosen(sensor)) {
+                canvas.drawCircle(xs[i], ys[i], dot + Ui.dp(getContext(), 4), ring);
+            }
         }
-        // Temperature tags only where they do not cover another tag; the selected sensor goes first.
+        // Temperature tags only where they do not cover another tag; the selected sensor goes first, then
+        // the chosen ones (always shown, with a check), then the rest.
         boolean names = count <= 12;
         int placedCount = 0;
-        for (int turn = -1; turn < count; turn++) {
-            int i = turn < 0 ? selectedIndex : turn;
-            if (i < 0 || (turn >= 0 && i == selectedIndex)) {
-                continue;
-            }
-            boolean isSelected = i == selectedIndex;
-            float top = ys[i] - tagHeight - dot;
-            RectF tag = placed[placedCount];
-            tag.set(xs[i] - tagWidths[i] / 2, top, xs[i] + tagWidths[i] / 2, top + tagHeight);
-            if (!isSelected && overlaps(tag, placedCount)) {
-                continue;
-            }
-            placedCount++;
-            marker.setColor(stateColor(sensors.get(i).state));
-            canvas.drawRoundRect(tag, tagHeight / 2, tagHeight / 2, marker);
-            outline.setColor(isSelected ? Palette.INK : Palette.WHITE);
-            canvas.drawRoundRect(tag, tagHeight / 2, tagHeight / 2, outline);
-            outline.setColor(Palette.WHITE);
-            canvas.drawText(tagLabels[i], tag.centerX(),
-                    tag.centerY() - (markerText.descent() + markerText.ascent()) / 2, markerText);
-            if (isSelected) {
-                // Keep the selected sensor's name clear of the tags placed after it.
-                float half = label.measureText(sensors.get(i).name) / 2 + Ui.dp(getContext(), 4);
-                float nameTop = ys[i] + dot + Ui.dp(getContext(), 2);
-                placed[placedCount++].set(xs[i] - half, nameTop, xs[i] + half, nameTop + Ui.dp(getContext(), 16));
-            } else if (names) {
-                drawName(canvas, i);
+        for (int pass = 0; pass < 3; pass++) {
+            for (int i = 0; i < count; i++) {
+                boolean isSelected = i == selectedIndex;
+                boolean isChosen = isChosen(sensors.get(i));
+                int wanted = isSelected ? 0 : isChosen ? 1 : 2;
+                if (wanted != pass) {
+                    continue;
+                }
+                placedCount = drawTag(canvas, i, isSelected, isChosen, names, placedCount);
             }
         }
         if (selectedIndex >= 0) {
@@ -691,6 +753,43 @@ public final class SensorMapView extends View {
         drawButtons(canvas);
         canvas.restore();
         canvas.drawPath(frame, border);
+    }
+
+    /** One temperature tag (skipped when it would cover another, unless selected or chosen). */
+    private int drawTag(Canvas canvas, int i, boolean isSelected, boolean isChosen, boolean names, int placedCount) {
+        float top = ys[i] - tagHeight - dot;
+        RectF tag = placed[placedCount];
+        tag.set(xs[i] - tagWidths[i] / 2, top, xs[i] + tagWidths[i] / 2, top + tagHeight);
+        if (!isSelected && !isChosen && overlaps(tag, placedCount)) {
+            return placedCount;
+        }
+        placedCount++;
+        marker.setColor(stateColor(sensors.get(i).state));
+        canvas.drawRoundRect(tag, tagHeight / 2, tagHeight / 2, marker);
+        outline.setColor(isChosen ? Palette.RED : isSelected ? Palette.INK : Palette.WHITE);
+        canvas.drawRoundRect(tag, tagHeight / 2, tagHeight / 2, outline);
+        outline.setColor(Palette.WHITE);
+        canvas.drawText(tagLabels[i], tag.centerX(),
+                tag.centerY() - (markerText.descent() + markerText.ascent()) / 2, markerText);
+        if (isChosen) {
+            float radius = Ui.dp(getContext(), 8);
+            canvas.drawCircle(tag.right, tag.top, radius, badge);
+            canvas.drawCircle(tag.right, tag.top, radius, outline);
+            canvas.save();
+            canvas.translate(tag.right - checkIcon.getIntrinsicWidth() / 2f,
+                    tag.top - checkIcon.getIntrinsicHeight() / 2f);
+            checkIcon.draw(canvas);
+            canvas.restore();
+        }
+        if (isSelected) {
+            // Keep the selected sensor's name clear of the tags placed after it.
+            float half = label.measureText(sensors.get(i).name) / 2 + Ui.dp(getContext(), 4);
+            float nameTop = ys[i] + dot + Ui.dp(getContext(), 2);
+            placed[placedCount++].set(xs[i] - half, nameTop, xs[i] + half, nameTop + Ui.dp(getContext(), 16));
+        } else if (names || isChosen) {
+            drawName(canvas, i);
+        }
+        return placedCount;
     }
 
     private void drawButtons(Canvas canvas) {
@@ -950,6 +1049,15 @@ public final class SensorMapView extends View {
     }
 
     private void pick(Sensor sensor) {
+        if (multiSelect) {
+            toggle(chosen, sensor.id);
+            describe();
+            changed();
+            if (chosenListener != null) {
+                chosenListener.onChosen(chosen());
+            }
+            return;
+        }
         select(sensor);
         if (listener != null) {
             listener.onSelect(sensor);
@@ -1042,7 +1150,13 @@ public final class SensorMapView extends View {
         if (id == ID_ZOOM_OUT) return moved() ? "지도 축소" : "지도 축소, 처음 화면";
         if (id == ID_LOCATE) return "내 위치로 이동";
         Sensor sensor = sensors.get(id - ID_SENSOR);
-        return sensor.name + ", " + (sensor.temperatureC == null ? "기온 값 없음" : Format.temp(sensor.temperatureC))
+        return markerLabel(sensor, isChosen(sensor));
+    }
+
+    /** TalkBack text of a marker: "4번, 선택됨, 11.0℃, 최신" when chosen, else without "선택됨". */
+    static String markerLabel(Sensor sensor, boolean isChosen) {
+        return sensor.name + (isChosen ? ", 선택됨" : "") + ", "
+                + (sensor.temperatureC == null ? "기온 값 없음" : Format.temp(sensor.temperatureC))
                 + ", " + stateLabel(sensor.state);
     }
 
@@ -1155,7 +1269,11 @@ public final class SensorMapView extends View {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
             if (id >= ID_SENSOR) {
                 Sensor sensor = sensors.get(id - ID_SENSOR);
-                info.setSelected(selected != null && selected.id.equals(sensor.id));
+                info.setSelected(isChosen(sensor) || (selected != null && selected.id.equals(sensor.id)));
+                if (multiSelect) {
+                    info.setCheckable(true);
+                    info.setChecked(isChosen(sensor));
+                }
             }
             if (focusedNode == id) {
                 info.setAccessibilityFocused(true);

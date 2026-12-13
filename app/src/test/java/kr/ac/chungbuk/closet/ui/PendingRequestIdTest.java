@@ -56,8 +56,8 @@ public class PendingRequestIdTest {
     }
 
     /** In-memory SharedPreferences for JVM tests. */
-    static final class FakePrefs implements SharedPreferences {
-        final Map<String, Object> values = new HashMap<>();
+    public static final class FakePrefs implements SharedPreferences {
+        public final Map<String, Object> values = new HashMap<>();
 
         @Override public Map<String, ?> getAll() { return values; }
         @Override public String getString(String key, String fallback) {

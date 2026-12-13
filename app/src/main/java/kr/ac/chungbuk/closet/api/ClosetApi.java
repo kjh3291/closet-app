@@ -1,5 +1,6 @@
 package kr.ac.chungbuk.closet.api;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -11,6 +12,9 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 
 public final class ClosetApi {
@@ -122,6 +126,36 @@ public final class ClosetApi {
      */
     public JSONObject studentLogin(String studentId, String pin) throws IOException, JSONException {
         return request("POST", "/v1/auth/student-login", null, studentIdBody(studentId, pin), 200);
+    }
+
+    /**
+     * A18. Replaces the 자주 가는 곳 with these sensor ids (an empty list clears them) and returns the
+     * stored list. 400 INVALID_FIELD for a bad id, a duplicate or more than 64; 404 for an unknown,
+     * inactive or test sensor, and also from a server without A18.
+     */
+    public JSONObject updateFavoritePlaces(String token, List<String> sensorIds) throws IOException, JSONException {
+        String body = new JSONObject().put("favorite_sensor_ids", new JSONArray(sensorIds)).toString();
+        return request("PUT", "/v1/me/places", token, body, 200);
+    }
+
+    /**
+     * {@code favorite_sensor_ids} of an A3 (or A18) response. Null when the field is missing or not an
+     * array: the server does not know 자주 가는 곳 (older or rolled back), so the app must not ask for them.
+     * Entries that are not strings are skipped.
+     */
+    public static List<String> favoriteSensorIds(JSONObject response) {
+        JSONArray values = response == null ? null : response.optJSONArray("favorite_sensor_ids");
+        if (values == null) {
+            return null;
+        }
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < values.length(); i++) {
+            Object value = values.opt(i);
+            if (value instanceof String && !ids.contains(value)) {
+                ids.add((String) value);
+            }
+        }
+        return Collections.unmodifiableList(ids);
     }
 
     private static String studentIdBody(String studentId, String pin) throws JSONException {

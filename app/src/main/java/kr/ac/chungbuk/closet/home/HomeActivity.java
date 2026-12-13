@@ -19,6 +19,7 @@ import android.widget.TextView;
 import kr.ac.chungbuk.closet.MainActivity;
 import kr.ac.chungbuk.closet.api.ClosetApi;
 import kr.ac.chungbuk.closet.closet.Clothes;
+import kr.ac.chungbuk.closet.onboarding.StartRoute;
 import kr.ac.chungbuk.closet.ui.AssetImages;
 import kr.ac.chungbuk.closet.ui.Async;
 import kr.ac.chungbuk.closet.ui.AvatarView;
@@ -42,9 +43,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** U2 홈: 체감 기온 히어로, 오늘의 추천, 피드백(A7), 맞춤 요청·수집 진입 (A3, A4, A5, A7). */
@@ -87,6 +88,8 @@ public final class HomeActivity extends Activity {
     private int generation;
     /** The hero reading and the card arrive once, after the first load. */
     private boolean arrived;
+    /** A notice (pendingNotice or the 자주 가는 곳 one) was shown on this screen already. */
+    private boolean noticeShown;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -124,6 +127,7 @@ public final class HomeActivity extends Activity {
         if (pendingNotice != null) {
             CharSequence message = pendingNotice;
             pendingNotice = null;
+            noticeShown = true;
             frame.card.post(() -> frame.notice(message, 0));
         }
     }
@@ -173,6 +177,9 @@ public final class HomeActivity extends Activity {
         source.setGravity(Gravity.CENTER_VERTICAL);
         source.setSingleLine(true);
         source.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // A 자주 가는 곳 result opens the share and reason of each sensor (render() decides if it can).
+        source.setOnClickListener(view -> showContributors());
+        source.setClickable(false);
         column.addView(Ui.top(this, source, 4));
 
         LinearLayout feelLabel = Ui.row(this);
@@ -381,6 +388,7 @@ public final class HomeActivity extends Activity {
             frame.hideLoading();
             Ui.status(status, null);
             render();
+            noticePersonalOnce();
         }, error -> {
             if (Session.restartIfUnauthorized(this, error)) {
                 return;
@@ -411,7 +419,11 @@ public final class HomeActivity extends Activity {
         points.setContentDescription("포인트 " + Format.points(me.optInt("balance")) + ", 포인트 화면 열기");
         JSONObject src = recommendation.optJSONObject("source");
         boolean none = noRecommendation();
-        source.setText(sourceLine(src, none));
+        String line = SourceText.line(src, none, map != null && map.optBoolean("delayed"), Instant.now());
+        source.setText(line);
+        boolean expandable = !none && SourceText.sheetTitle(src) != null;
+        source.setClickable(expandable);
+        source.setContentDescription(expandable ? line + ", 눌러서 센서별 비중 보기" : null);
 
         Double feelTemp = Json.num(recommendation, "feel_temp_c");
         feel.setText(none || feelTemp == null ? "--℃" : Format.temp(feelTemp));
@@ -479,32 +491,42 @@ public final class HomeActivity extends Activity {
         }
     }
 
-    private String sourceLine(JSONObject src, boolean none) {
-        if (none || src == null) {
-            return "근처에서 쓸 수 있는 센서 값이 없어요";
+    /** The contributors of a 자주 가는 곳 result: share, reading, reason and how old each value is. */
+    private void showContributors() {
+        JSONObject src = recommendation == null ? null : recommendation.optJSONObject("source");
+        String title = noRecommendation() ? null : SourceText.sheetTitle(src);
+        if (title == null) {
+            return;
         }
-        StringBuilder line = new StringBuilder();
-        if ("NEAREST".equals(src.optString("type"))) {
-            String name = Json.str(src, "name");
-            line.append(name == null ? "가까운 센서" : name);
-            Double distance = Json.num(src, "distance_m");
-            if (distance != null) {
-                line.append(" · ").append(Math.round(distance)).append("m");
+        Sheet sheet = Sheet.create(this, title, "이 시간대에 자주 있던 곳일수록, 측정이 새것일수록 크게 반영해요");
+        List<SourceText.Row> rows = SourceText.rows(src);
+        for (int i = 0; i < rows.size(); i++) {
+            SourceText.Row row = rows.get(i);
+            LinearLayout item = Ui.column(this);
+            item.addView(Ui.text(this, row.title, 15, Palette.INK, true));
+            if (!row.detail.isEmpty()) {
+                item.addView(Ui.top(this, Ui.caption(this, row.detail), 2));
             }
-        } else {
-            line.append("캠퍼스 센서 중앙값");
+            item.setContentDescription(row.title + (row.detail.isEmpty() ? "" : ", " + row.detail));
+            sheet.panel.addView(Ui.top(this, item, i == 0 ? 16 : 12));
         }
-        Instant measured = KoreanTime.parse(Json.str(src, "measured_at"));
-        if (measured != null) {
-            line.append(" · ").append(KoreanTime.clock(measured));
+        sheet.actions(null, null, "닫기", null);
+        sheet.show();
+    }
+
+    /**
+     * Once per account set up before 자주 가는 곳 existed (no places_done), on a server that has them: say
+     * that recommendations now follow the places found from the collection history. No opt-out (12/11).
+     */
+    private void noticePersonalOnce() {
+        if (!PersonalPlaces.shouldNotify(storage.contains(StartRoute.PLACES_DONE),
+                storage.getBoolean(PersonalPlaces.NOTICE_SHOWN, false),
+                ClosetApi.favoriteSensorIds(me) != null, noticeShown)) {
+            return;
         }
-        if (map != null && map.optBoolean("delayed")) {
-            line.append(" · 갱신 지연");
-        } else if (measured != null) {
-            boolean fresh = Duration.between(measured, Instant.now()).toMinutes() <= 60;
-            line.append(fresh ? " · 최신" : " · 오래됨");
-        }
-        return line.toString();
+        noticeShown = true;
+        storage.edit().putBoolean(PersonalPlaces.NOTICE_SHOWN, true).apply();
+        frame.card.post(() -> frame.notice(PersonalPlaces.NOTICE, 0));
     }
 
     private void renderTodayCollect() {

@@ -1,6 +1,9 @@
 package kr.ac.chungbuk.closet.home;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import kr.ac.chungbuk.closet.ui.PendingRequestIdTest;
 
 import org.junit.Test;
 
@@ -23,5 +26,13 @@ public class PointCooldownTest {
         assertEquals("28분 후 적립", PointCooldown.waitLabel(27 * MINUTE + 1));
         assertEquals("1분 후 적립", PointCooldown.waitLabel(5_000));
         assertEquals("60분 후 적립", PointCooldown.waitLabel(60 * MINUTE));
+    }
+
+    @Test public void logoutForgetsEverySensor() {
+        PendingRequestIdTest.FakePrefs prefs = new PendingRequestIdTest.FakePrefs();
+        prefs.values.put("sensor-1", 1_000L);
+        prefs.values.put("sensor-2", 2_000L);
+        assertTrue(PointCooldown.clear(prefs));
+        assertTrue(prefs.values.isEmpty());
     }
 }
